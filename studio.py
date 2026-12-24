@@ -1,0 +1,38 @@
+"""Run from the repository root using the project virtual environment."""
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from dotenv import dotenv_values
+
+if __name__ == "__main__":
+    # Never pass the private provider environment to the frontend.
+    os.chdir(Path(__file__).resolve().parent)
+    web = {k: v for k, v in os.environ.items() if not k.startswith(("SARVAM_", "SAMVAAD_"))}
+    backend = dict(web, SAMVAAD_SERVICE_TOKEN=secrets.token_urlsafe())
+    config = dotenv_values(".env", interpolate=False)
+    for key in ("SARVAM_API_KEY", "SAMVAAD_LIVE_REQUESTS"):
+        backend[key] = os.getenv(key) or config.get(key) or ""
+    processes = []
+    try:
+        for service, port in [("director", "8001"), ("gateway", "8000")]:
+            processes.append(subprocess.Popen([sys.executable, "-m", "uvicorn",
+                f"services.{service}.main:app", "--host", "127.0.0.1", "--port", port,
+                "--no-access-log"], env=backend))
+        processes.append(subprocess.Popen([shutil.which("node"), "node_modules/vite/bin/vite.js"],
+                                          cwd="apps/web", env=web))
+        while all(p.poll() is None for p in processes):
+            time.sleep(0.5)
+        sys.exit("A studio process stopped. Check dependencies and ports.")
+    except KeyboardInterrupt:
+        pass
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.terminate()
+        for process in processes:
+            process.wait()

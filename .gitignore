@@ -1,0 +1,14 @@
+.env*
+!.env.example
+.private/
+.context/
+.venv/
+__pycache__/
+.pytest_cache/
+node_modules/
+dist/
+*.wav
+*.mp3
+*.sqlite*
+*.log
+*.local

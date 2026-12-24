@@ -1,0 +1,39 @@
+from fastapi.testclient import TestClient
+from services.gateway import main as gateway
+
+client = TestClient(gateway.app, base_url="http://127.0.0.1:8000")
+payload = {"text": "A: Hi", "mode": "local"}
+origin = {"origin": "http://127.0.0.1:5173"}
+
+
+def test_boundaries(monkeypatch, tmp_path):
+    monkeypatch.setattr(gateway, "PRIVATE", tmp_path)
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    assert client.post("/api/analyze", json=payload).status_code == 403
+    assert client.get("/api/status", headers={"host":"evil.example"}).status_code == 400
+    assert client.get("/api/status").json() == {"samples": [], "sarvam": False}
+    assert client.post("/api/analyze", headers=origin, json=dict(payload, mode="sarvam")).status_code == 403
+    assert client.post("/api/analyze", headers=origin, json=dict(payload, text="x"*10001)).status_code == 422
+    assert client.get("/api/samples/unknown").status_code == 404
+
+
+def test_budget(tmp_path, monkeypatch):
+    monkeypatch.setattr(gateway, "PRIVATE", tmp_path)
+    monkeypatch.setenv("SARVAM_API_KEY", "fixture")
+    monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "1")
+    assert gateway.reserve()
+    assert not gateway.reserve()
+    assert not gateway.available()
+
+
+def test_safe_provider_failures(monkeypatch):
+    import httpx
+    monkeypatch.setenv("SAMVAAD_SERVICE_TOKEN", "fixture")
+    monkeypatch.setattr(gateway, "reserve", lambda: True)
+    for code in (402, 429, 504):
+        async def fail(self, url, **kwargs):
+            return httpx.Response(code, text="private error", request=httpx.Request("POST", url))
+        monkeypatch.setattr(httpx.AsyncClient, "post", fail)
+        response = client.post("/api/analyze", headers=origin, json=dict(payload, mode="sarvam"))
+        assert response.status_code == code
+        assert "private error" not in response.text
