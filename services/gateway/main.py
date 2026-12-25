@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 from services.policy import reserve, remaining_requests
 from services.gateway.production import router
-from services.gateway import assistance, tools
+from services.gateway import assistance, tools, mix
 
 import httpx
 from fastapi import FastAPI, Request, HTTPException
@@ -16,6 +16,7 @@ app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(router)
 app.include_router(assistance.router)
 app.include_router(tools.router)
+app.include_router(mix.router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
 
 
@@ -25,7 +26,7 @@ async def restrict(request: Request, call_next):
         if request.headers.get("origin") != "http://127.0.0.1:5173":
             return JSONResponse({"detail": "Open the local studio to analyze a script."}, 403)
         size = request.headers.get("content-length", "")
-        limit = 4_000_000 if request.url.path.startswith("/api/projects") or request.url.path in {
+        limit = 4_000_000 if request.url.path.startswith(("/api/projects", "/api/exports/")) or request.url.path in {
             "/api/document", "/api/dictate", "/api/alternate", "/api/translate"} else 65000
         if not size.isdigit() or len(size) > 7 or int(size) > limit or "transfer-encoding" in request.headers:
             return JSONResponse({"detail": "Request too large."}, 413)

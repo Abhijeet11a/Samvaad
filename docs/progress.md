@@ -19,3 +19,11 @@ The local Chrome trial used the standard launcher. A four-block bilingual scene 
 Seven additional live requests were metered, including one analysis, one audition, four initial takes and one regeneration. No remaining balance was inferred. The local preview requires a trusted single-user workstation. Real cancellation during billing and quality in the other nine languages remain unverified.
 
 Local checks passed on 47 Python and nine frontend tests. Browser widths of 390, 820 and 1440 pixels showed no document overflow. No public deployment, timeline, speech verification or export is included.
+
+## Stage 3 · 26 December 2026 IST
+
+The editor now includes per-character waveform lanes, playback and seeking, clip ordering, pauses and overlaps, levels, fades and cancellable FFmpeg exports. Theme and mix changes persist in browser storage. Translated projects preserve cast IDs and ordering while keeping their own take history.
+
+Five live submissions used synthetic material through the gateway. Prism returned three decision scores. Dictate returned 36 characters of finished text from WebM. Translate returned one English-to-Hindi line. Saaras returned seven word times and no normalized word differences. Document AI completed a one-page generated PDF and extracted 24 characters. The PDF check used typeset text. Scan quality, handwriting and physical microphone capture were not evaluated. These checks used fixture project and recording lookups. The earlier 105B and speech generation checks were not repeated.
+
+Local verification passed 65 Python and 13 frontend tests plus the production build. Chrome used the standard launcher, a cached bilingual four-clip project, simulated microphone input and mocked provider previews. Checks covered project reload, waveform navigation, pause, mix changes and both downloads. Chrome decoded both exports at 8.37 seconds. No document overflow appeared at 320, 390, 820 or 1440 pixels. A separate test rendered a completed take with real FFmpeg during simulated regeneration. Cancellation was tested with a controlled slow render.

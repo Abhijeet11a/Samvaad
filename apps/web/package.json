@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "test": "node --experimental-strip-types --test src/script.test.mjs",
+    "test": "node --experimental-strip-types --test src/script.test.mjs src/mix.test.mjs",
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {

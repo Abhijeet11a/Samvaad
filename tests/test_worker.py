@@ -198,3 +198,41 @@ def test_budget_and_storage(studio, monkeypatch):
     job = submit(client)
     wait_for(client, job, "failed")
     assert client.get(f"/jobs/{job}/audio").status_code == 404
+
+
+def test_export_completed_take_during_regeneration(studio, monkeypatch):
+    from services.gateway import mix
+    from services.gateway.main import app
+
+    client, _ = studio
+    project = str(uuid4())
+    first = submit(client, project=project)
+    wait_for(client, first)
+    started, release = threading.Event(), threading.Event()
+
+    def pending(job, text):
+        started.set()
+        assert release.wait(10)
+        return sample()
+
+    async def jobs(key):
+        return client.get(f"/jobs?project={key}").json()
+
+    async def audio(key):
+        return mix.production.Response(client.get(f"/jobs/{key}/audio").content)
+
+    monkeypatch.setattr(worker, "convert", pending)
+    monkeypatch.setattr(mix.production, "jobs", jobs)
+    monkeypatch.setattr(mix.production, "audio", audio)
+    second = submit(client, project=project, force=True)
+    try:
+        assert started.wait(5)
+        with TestClient(app, base_url="http://127.0.0.1:8000",
+                        headers={"origin": "http://127.0.0.1:5173"}) as gateway:
+            result = gateway.post(f"/api/exports/{uuid4()}", json=dict(
+                project=project, format="wav", clips=[dict(take=first, volume=1, start=0, fade=0)]))
+            assert result.status_code == 200 and result.content.startswith(b"RIFF")
+            assert client.get(f"/jobs/{second}").json()["state"] == "running"
+    finally:
+        release.set()
+    wait_for(client, second)

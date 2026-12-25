@@ -1,3 +1,4 @@
+import { useMixer } from "./mixer"
 import { useEffect, useRef, useState } from "react"
 import { Pause, Play, Square } from "lucide-react"
 import { activeJob, api, cancelJob, preferred, submitJob, type Job, type Project } from "./script"
@@ -14,7 +15,7 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
   const batch = useRef(false)
   const cancelPending = useRef(false)
 
-  function stop() {
+  function stopSolo() {
     audio.current?.pause()
     audio.current = null
     setPlaying(undefined)
@@ -73,7 +74,8 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
   const missing = tracks.filter(t => t.actor && !t.take && !t.pending)
   const ready = tracks.filter(t => t.take)
   const running = jobs.filter(activeJob)
-  const active = tracks.find(t => t.take?.id === playing?.id)
+  const mixer = useMixer(id,tracks,select,stopSolo,dirty)
+  function stop() { stopSolo(); mixer.stop() }
 
   async function submit(lines:string[],force=false) {
     if (blocked || batch.current || !project) return
@@ -110,14 +112,14 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
     } finally { setTick(n => n + 1) }
   }
 
-  function play(take:Job,story=false) {
+  function play(take:Job) {
     const player = audio.current ?? new Audio()
     function failure() {
       if (audio.current !== player) return
       stop()
       setError("Unable to play this take. Check the local audio file.")
     }
-    if (playing && (story ? playing.story : playing.id === take.id && !playing.story)) {
+    if (playing && playing.id === take.id) {
       if (playing.paused) void player.play().catch(failure)
       else player.pause()
       setPlaying({...playing,paused:!playing.paused})
@@ -126,32 +128,23 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
     stop()
     document.querySelectorAll("audio").forEach(a => a.pause())
     audio.current = player
-    function start(job:Job,i:number) {
-      if (audio.current !== player) return
-      if (story) select(i)
-      setPlaying({id:job.id,story,paused:false,duration:0})
-      player.onloadedmetadata = () => setPlaying(prev => prev?.id === job.id ? {...prev,duration:player.duration} : prev)
-      player.onended = () => {
-        if (audio.current !== player) return
-        const next = story && tracks[i+1]?.take
-        if (next) start(next,i+1)
-        else stop()
-      }
-      player.onerror = failure
-      player.src = "/api/jobs/" + encodeURIComponent(job.id) + "/audio"
-      void player.play().catch(e => { if (e.name !== "AbortError") failure() })
-    }
-    start(take,0)
+    setPlaying({id:take.id,story:false,paused:false,duration:0})
+    player.onloadedmetadata = () => setPlaying(prev => prev?.id === take.id ? {...prev,duration:player.duration} : prev)
+    player.onended = () => { if (audio.current === player) stop() }
+    player.onerror = failure
+    player.src = "/api/jobs/" + encodeURIComponent(take.id) + "/audio"
+    void player.play().catch(e => { if (e.name !== "AbortError") failure() })
   }
 
   const transport = project && <div className="transport" aria-label="Story preview">
-    <button className="outline" disabled={ready.length !== tracks.length || !ready.length}
-      onClick={() => play(ready[0].take!,true)}>
-      {playing?.story && !playing.paused ? <><Pause/>Pause</> : <><Play/>{playing?.story ? "Resume" : "Play story"}</>}
+    {mixer.panel}
+    <button className="outline" disabled={!mixer.complete}
+      onClick={mixer.toggle}>
+      {mixer.running ? <><Pause/>Pause</> : <><Play/>{mixer.cursor ? "Resume" : "Play story"}</>}
     </button>
-    {playing && <button aria-label="Stop playback" onClick={stop}><Square/></button>}
+    {(playing || mixer.running || !!mixer.cursor) && <button aria-label="Stop playback" onClick={stop}><Square/></button>}
     <div className="readiness" role="status">
-      <b>{playing?.story && active ? "Block " + (tracks.indexOf(active)+1) + " · " + active.actor?.name : ready.length + " / " + tracks.length + " ready"}</b>
+      <b>{ready.length + " / " + tracks.length + " ready"}</b>
       <small>{dirty ? "Save before generating" : live ? "Synthetic speech · Uses credits" : "Live generation unavailable"}</small>
     </div>
     {(!!running.length || submitting) && <button onClick={() => cancel(running,true)}>Cancel all{!submitting && " (" + running.length + ")"}</button>}
