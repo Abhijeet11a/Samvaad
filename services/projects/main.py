@@ -1,0 +1,225 @@
+"""Single-user project store. Only the gateway can call this service."""
+from collections import defaultdict, deque
+from contextlib import closing, contextmanager
+import os
+import re
+import secrets
+import sqlite3
+from typing import Annotated, Literal
+from uuid import uuid4
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from services.policy import PRIVATE, LANGUAGES, EMOTIONS, VOICES, SOUNDS
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+Identifier = Annotated[str, Field(pattern=r"^[a-zA-Z0-9-]{1,80}$")]
+Name = Annotated[str, Field(min_length=1, max_length=128)]
+Mode = Literal["local", "sarvam"]
+Kind = Literal["dialogue", "narration"]
+
+
+@app.middleware("http")
+async def authorize(request: Request, call_next):
+    token = os.getenv("SAMVAAD_SERVICE_TOKEN")
+    if not token or not secrets.compare_digest(request.headers.get("x-service-token","").encode(), token.encode()):
+        return JSONResponse({"detail": "Unauthorized service request."}, 403)
+    return await call_next(request)
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Character(Model):
+    id: Identifier = Field(default_factory=lambda: str(uuid4()))
+    name: Name
+    voice: str
+    language: str
+    color: str = Field(pattern=r"^#[a-fA-F0-9]{6}$")
+
+
+class Block(Model):
+    text: str
+    kind: Kind
+    direction: str | None = Field(max_length=500)
+    speaker: Name | None
+
+
+class Script(Model):
+    title: Name
+    text: str = Field(min_length=1, max_length=10000)
+    mode: Mode
+
+
+class Analysis(Script):
+    blocks: list[Block]
+    id: Identifier | None = None
+    revision: int | None = None
+
+
+class Line(Model):
+    id: Identifier = Field(default_factory=lambda: str(uuid4()))
+    text: str
+    spoken: str = Field(max_length=10000)
+    kind: Kind
+    character: Identifier | None
+    language: str = ""
+    direction: str | None = Field(max_length=500)
+    emotion: str = "neutral"
+    sound: str = "none"
+    selected: Identifier | None = None
+    manual_speaker: bool = False
+    manual_emotion: bool = False
+    manual_note: bool = False
+    pace: float = Field(default=1, ge=0.5, le=2)
+    pitch: float = Field(default=0, ge=-0.5, le=0.5)
+    loudness: float = Field(default=1, ge=0.1, le=2.5)
+
+
+class Project(Script):
+    id: Identifier
+    revision: int
+    characters: list[Character]
+    lines: list[Line]
+
+    @model_validator(mode="after")
+    def valid(self):
+        ids = {c.id for c in self.characters}
+        names = {c.name.strip().casefold() for c in self.characters}
+        if "" in names or len(ids) != len(self.characters) or len(names) != len(ids):
+            raise ValueError("Use distinct character names and identifiers.")
+        if any(c.voice not in VOICES or c.language not in LANGUAGES for c in self.characters):
+            raise ValueError("Unsupported casting choice.")
+        if len({b.id for b in self.lines}) != len(self.lines) or "".join(b.text for b in self.lines) != self.text:
+            raise ValueError("Invalid script spans.")
+        for b in self.lines:
+            if ((b.character is not None and b.character not in ids) or b.emotion not in EMOTIONS
+                    or b.sound not in SOUNDS or (b.language and b.language not in LANGUAGES)):
+                raise ValueError("Invalid performance settings.")
+        return self
+
+
+@contextmanager
+def store():
+    PRIVATE.mkdir(exist_ok=True)
+    with closing(sqlite3.connect(PRIVATE / "projects.sqlite")) as db, db:
+        db.execute("CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,title TEXT,doc TEXT)")
+        yield db
+
+
+def load(db, key):
+    row = db.execute("SELECT doc FROM projects WHERE id=?", (key,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Unknown project.")
+    return Project.model_validate_json(row[0])
+
+
+def persist(db, project):
+    project.revision += 1
+    db.execute("INSERT OR REPLACE INTO projects VALUES (?,?,?)",
+               (project.id, project.title, project.model_dump_json()))
+    return project
+
+
+@app.get("/projects")
+def projects():
+    with store() as db:
+        return [{"id": key, "title": title} for key, title in db.execute(
+            "SELECT id,title FROM projects ORDER BY rowid DESC")]
+
+
+@app.get("/projects/{key}")
+def get(key: Identifier):
+    with store() as db:
+        return load(db, key)
+
+
+def cast(name, language, roster):
+    used = {c.voice for c in roster}
+    bases = {voice.split("_")[0] for voice in used}
+    style = "narration" if name == "Narrator" else "conversation"
+    def cost(v):
+        return (v in used, v.split("_")[0] in bases, f"_{language[:2]}_" not in v, style not in v)
+    colors = ["#efb365", "#81cec1", "#e7a4b3", "#acb7ff", "#a9d58b"]
+    return Character(name=name, language=language, voice=min(VOICES, key=cost),
+                     color=colors[len(roster) % len(colors)])
+
+
+def speech(block):
+    text = block.text.strip()
+    if block.speaker:
+        text = re.sub(r"^" + re.escape(block.speaker) + r"\s*(?::|\r?\n)\s*", "", text, count=1, flags=re.I)
+    return text
+
+
+@app.post("/projects")
+def create(data: Analysis):
+    if not data.text.strip() or "".join(b.text for b in data.blocks) != data.text:
+        raise HTTPException(422, "Invalid source spans.")
+    with store() as db:
+        db.execute("BEGIN IMMEDIATE")
+        old = load(db, data.id) if data.id else None
+        if old and old.revision != data.revision:
+            raise HTTPException(409, "Project changed. Reopen it before saving.")
+        roster = old.characters if old else []
+        names = {c.name.casefold(): c for c in roster}
+        prior = defaultdict(deque)
+        if old:
+            for line in old.lines:
+                prior[line.text.strip()].append(line)
+        lines = []
+        for block in data.blocks:
+            if not block.text.strip():
+                raise HTTPException(422, "Empty script block.")
+            spoken = speech(block)
+            lang = "hi-IN" if re.search(r"[\u0900-\u097f]", spoken) else "en-IN"
+            name = (block.speaker or "").strip()
+            member = names.get(name.casefold())
+            if name and not member:
+                member = cast(name, lang, roster)
+                roster.append(member)
+                names[name.casefold()] = member
+            previous = prior[block.text.strip()]
+            cue = (block.direction or "").partition(":")[0].strip().lower()
+            emotion = cue if cue in EMOTIONS else "neutral"
+            if previous:
+                line = previous.popleft()
+                line.text = block.text
+                if not line.manual_speaker and member and line.character != member.id:
+                    line.character = member.id
+                    line.kind = block.kind
+                    line.spoken = spoken
+                    line.selected = None
+                if block.direction and not line.manual_note:
+                    line.direction = block.direction
+                if cue in EMOTIONS and not line.manual_emotion and line.emotion != emotion:
+                    line.emotion = emotion
+                    line.selected = None
+            else:
+                line = Line(text=block.text, spoken=spoken, kind=block.kind,
+                            emotion=emotion,
+                            character=member.id if member else None, direction=block.direction,
+                            language="" if member and member.language == lang else lang)
+            lines.append(line)
+        project = Project(id=old.id if old else str(uuid4()), revision=old.revision if old else 0,
+                          title=data.title, mode=data.mode, text=data.text, characters=roster, lines=lines)
+        return persist(db, project)
+
+
+@app.post("/projects/{key}")
+def update(key: Identifier, data: Project):
+    with store() as db:
+        db.execute("BEGIN IMMEDIATE")
+        old = load(db, key)
+        if old.id != data.id or old.revision != data.revision:
+            raise HTTPException(409, "Project changed. Reopen it before saving.")
+        if [(b.id, b.text) for b in old.lines] != [(b.id, b.text) for b in data.lines]:
+            raise HTTPException(422, "Reanalyze to change the original script.")
+        for before, after in zip(old.lines, data.lines, strict=True):
+            after.manual_speaker = before.manual_speaker or before.character != after.character
+            after.manual_emotion = before.manual_emotion or before.emotion != after.emotion
+            after.manual_note = before.manual_note or before.direction != after.direction
+        return persist(db, data)
