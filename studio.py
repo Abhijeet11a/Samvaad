@@ -15,14 +15,20 @@ if __name__ == "__main__":
     web = {k: v for k, v in os.environ.items() if not k.startswith(("SARVAM_", "SAMVAAD_"))}
     backend = dict(web, SAMVAAD_SERVICE_TOKEN=secrets.token_urlsafe())
     config = dotenv_values(".env", interpolate=False)
-    for key in ("SARVAM_API_KEY", "SAMVAAD_LIVE_REQUESTS"):
+    for key in ("SARVAM_API_KEY", "SAMVAAD_LIVE_REQUESTS", "SARVAM_TTS_MODEL"):
         backend[key] = os.getenv(key) or config.get(key) or ""
     processes = []
     try:
-        for service, port in [("director", "8001"), ("gateway", "8000")]:
+        for service, port in [("director.main", "8001"), ("projects.main", "8002"),
+                              ("voice.worker", "8003"), ("gateway.main", "8000")]:
+            env = backend.copy()
+            if service != "voice.worker":
+                env.pop("SARVAM_TTS_MODEL")
+            if service == "projects.main":
+                env.pop("SARVAM_API_KEY")
             processes.append(subprocess.Popen([sys.executable, "-m", "uvicorn",
-                f"services.{service}.main:app", "--host", "127.0.0.1", "--port", port,
-                "--no-access-log"], env=backend))
+                f"services.{service}:app", "--host", "127.0.0.1", "--port", port,
+                "--no-access-log"], env=env))
         processes.append(subprocess.Popen([shutil.which("node"), "node_modules/vite/bin/vite.js"],
                                           cwd="apps/web", env=web))
         while all(p.poll() is None for p in processes):

@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 from services.gateway import main as gateway
+from services import policy
 
 client = TestClient(gateway.app, base_url="http://127.0.0.1:8000")
 payload = {"text": "A: Hi", "mode": "local"}
@@ -18,7 +19,7 @@ def test_boundaries(monkeypatch, tmp_path):
 
 
 def test_budget(tmp_path, monkeypatch):
-    monkeypatch.setattr(gateway, "PRIVATE", tmp_path)
+    monkeypatch.setattr(policy, "PRIVATE", tmp_path)
     monkeypatch.setenv("SARVAM_API_KEY", "fixture")
     monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "1")
     assert gateway.reserve()
@@ -37,3 +38,29 @@ def test_safe_provider_failures(monkeypatch):
         response = client.post("/api/analyze", headers=origin, json=dict(payload, mode="sarvam"))
         assert response.status_code == code
         assert "private error" not in response.text
+
+
+def test_stale_generation_never_submits(monkeypatch):
+    from services.gateway import production
+    from uuid import uuid4
+    calls = []
+
+    async def current(url, payload=None):
+        calls.append(url)
+        return {"revision": 2}
+
+    monkeypatch.setattr(production, "call", current)
+    request = dict(project=str(uuid4()), revision=1, line="one", intent=str(uuid4()), force=False)
+    assert client.post("/api/jobs", headers=origin, json=request).status_code == 409
+    assert calls == [production.PROJECTS + "/" + request["project"]]
+
+
+def test_invalid_take_attachment(monkeypatch):
+    from services.gateway import production
+    from uuid import uuid4
+    async def history(key):
+        return [dict(state="done", id="take", line="other", text="hello")]
+
+    monkeypatch.setattr(production, "jobs", history)
+    body = {"lines": [{"selected": "take", "id": "one", "spoken": "hello"}]}
+    assert client.post("/api/projects/" + str(uuid4()), headers=origin, json=body).status_code == 422

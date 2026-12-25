@@ -1,0 +1,200 @@
+import base64
+from io import BytesIO
+import sys
+import threading
+import time
+from types import SimpleNamespace
+from uuid import uuid4
+import wave
+
+import pytest
+from fastapi.testclient import TestClient
+
+from services.voice import worker
+
+
+def payload(**changes):
+    return dict(dict(project="book", line="one", intent=str(uuid4()), force=False,
+                     text="The last train.", voice=next(iter(worker.VOICES)),
+                     language=next(iter(worker.LANGUAGES)), emotion="neutral", sound="none"),
+                **changes)
+
+
+def sample():
+    output = BytesIO()
+    with wave.open(output, "wb") as wav:
+        wav.setparams((1, 2, 24000, 0, "NONE", ""))
+        wav.writeframes(bytes(2400))
+    return output.getvalue()
+
+
+@pytest.fixture
+def studio(tmp_path, monkeypatch):
+    monkeypatch.setattr(worker, "PRIVATE", tmp_path)
+    monkeypatch.setenv("SAMVAAD_SERVICE_TOKEN", "fixture")
+    monkeypatch.setenv("SARVAM_API_KEY", "fixture")
+    monkeypatch.setenv("SARVAM_TTS_MODEL", "fixture")
+    calls = []
+    monkeypatch.setattr(worker, "reserve", lambda: calls.append("reserve") or True)
+    monkeypatch.setattr(worker, "convert", lambda job, text: calls.append(text) or sample())
+    with TestClient(worker.app, headers={"x-service-token": "fixture"}) as client:
+        yield client, calls
+
+
+def submit(client, **changes):
+    result = client.post("/jobs", json=payload(**changes))
+    assert result.status_code in {200, 202}
+    return result.json()["id"]
+
+
+def wait_for(client, job, state="done"):
+    end = time.monotonic() + 5
+    while time.monotonic() < end:
+        item = client.get(f"/jobs/{job}").json()
+        if item["state"] == state:
+            return item
+        time.sleep(.02)
+    pytest.fail(f"Expected {state}, got {item}")
+
+
+def test_reject_before_spending(studio):
+    client, calls = studio
+    assert client.get("/jobs?project=book", headers={"x-service-token": "wrong"}).status_code == 403
+    for change in [dict(text=" "), dict(text="<angry>Hey"), dict(text="[SOUND]"),
+                   dict(voice="bad"), dict(emotion="unknown"), dict(sound="unknown"),
+                   dict(intent="not-a-uuid"), dict(language="xx-ZZ"), dict(pitch=-.51),
+                   dict(pace=2.01), dict(loudness=.09), dict(loudness=True)]:
+        assert client.post("/jobs", json=payload(**change)).status_code == 422
+    assert not calls
+
+
+def test_takes_cache_force_and_isolation(studio):
+    client, calls = studio
+    first = submit(client)
+    assert wait_for(client, first)["progress"] == 100
+    assert client.get(f"/jobs/{first}/audio").content == sample()
+    assert submit(client) == first
+    intent = str(uuid4())
+    second = submit(client, force=True, intent=intent)
+    assert second != first
+    wait_for(client, second)
+    assert submit(client, force=True, intent=intent) == second
+    assert client.post("/jobs", json=payload(intent=intent, text="changed")).status_code == 409
+    other = submit(client, project="other")
+    wait_for(client, other)
+    assert [x["id"] for x in client.get("/jobs?project=book").json()] == [second, first]
+    assert calls == ["reserve", "The last train."] * 3
+
+
+def test_performance_fingerprint(studio):
+    client, calls = studio
+    original = wait_for(client, submit(client))
+    assert (original["pitch"], original["pace"], original["loudness"]) == (0, 1, 1)
+    for settings in [dict(pitch=-.5), dict(pace=2), dict(loudness=.1)]:
+        job = submit(client, **settings)
+        assert job != original["id"]
+        assert settings.items() <= wait_for(client, job).items()
+        assert submit(client, **settings) == job
+    assert len(calls) == 8
+
+
+def test_sdk_arguments_without_network(monkeypatch):
+    sent = []
+
+    def fake_convert(**options):
+        sent.append(options)
+        return SimpleNamespace(audios=[base64.b64encode(sample())])
+
+    def fake_client(**options):
+        assert not options["follow_redirects"]
+        return SimpleNamespace(text_to_speech=SimpleNamespace(convert=fake_convert))
+
+    monkeypatch.setitem(sys.modules, "sarvamai", SimpleNamespace(SarvamAI=fake_client))
+    monkeypatch.setenv("SARVAM_API_KEY", "fixture")
+    monkeypatch.setenv("SARVAM_TTS_MODEL", "test-model")
+    job = payload(pace=1.1, pitch=.1, loudness=1.2)
+    assert worker.convert(job, "hello") == sample()
+    assert sent == [dict(text="hello", language_code=job["language"], speaker=job["voice"],
+                         pace=1.1, pitch=.1, loudness=1.2, model="test-model",
+                         request_options={"max_retries": 0})]
+
+
+def test_bad_audio_never_published(studio, monkeypatch):
+    client, calls = studio
+    monkeypatch.setattr(worker, "convert", lambda *args: sample()[:-1])
+    job = submit(client)
+    wait_for(client, job, "failed")
+    assert client.get(f"/jobs/{job}/audio").status_code == 404
+    assert calls == ["reserve"]
+
+
+def test_recovery_does_not_replay_interrupted_audio(tmp_path, monkeypatch):
+    monkeypatch.setattr(worker, "PRIVATE", tmp_path)
+    worker.initialize()
+    first = worker.submit(worker.Take(**payload()))
+    second = worker.submit(worker.Take(**payload(line="two")))
+    with worker.database(write=True) as db:
+        db.execute("UPDATE jobs SET state='running' WHERE id=?", (first["id"],))
+    worker.initialize()
+    assert worker.get_job(first["id"])["state"] == "failed"
+    assert worker.get_job(second["id"])["state"] == "queued"
+
+
+def test_segmentation_and_audio_join(studio):
+    client, calls = studio
+    text = "यह स्टेशन है। " + "एक" * 275
+    sound = next(s for s in worker.SOUNDS if s != "none")
+    job = submit(client, text=text, emotion="happy", sound=sound)
+    wait_for(client, job)
+    parts = calls[1::2]
+    assert parts[0].rstrip() == f"<happy>[{sound}]यह स्टेशन है।"
+    assert all(p.startswith("<happy>") and len(p) <= 500 for p in parts)
+    assert "".join(p.removeprefix("<happy>") for p in parts) == f"[{sound}]" + text
+    with wave.open(BytesIO(client.get(f"/jobs/{job}/audio").content)) as wav:
+        assert wav.getnframes() == len(parts) * 1200
+
+
+def test_cancel_and_bounded_concurrency(studio, monkeypatch):
+    client, calls = studio
+    release = threading.Event()
+    monkeypatch.setattr(worker, "convert", lambda *args: release.wait(5) and sample())
+    try:
+        jobs = [submit(client, line=str(i)) for i in range(3)]
+        wait_for(client, jobs[0], "running")
+        wait_for(client, jobs[1], "running")
+        assert submit(client, line="0") == jobs[0]
+        assert client.get(f"/jobs/{jobs[2]}").json()["state"] == "queued"
+        for job in (jobs[0], jobs[2]):
+            assert client.post(f"/jobs/{job}/cancel").json()["state"] == "cancelled"
+    finally:
+        release.set()
+    wait_for(client, jobs[1])
+    assert client.get(f"/jobs/{jobs[0]}/audio").status_code == 404
+    assert len(calls) <= 2
+
+
+@pytest.mark.parametrize(("code", "attempts"), [(429, 2), (500, 1), (402, 1)])
+def test_retry_policy(studio, monkeypatch, code, attempts):
+    client, calls = studio
+
+    def fail(*args):
+        error = RuntimeError("private")
+        error.status_code = code
+        raise error
+
+    monkeypatch.setattr(worker, "convert", fail)
+    item = wait_for(client, submit(client), "failed")
+    assert "private" not in item["error"]
+    assert calls == ["reserve"] * attempts
+
+
+def test_budget_and_storage(studio, monkeypatch):
+    client, calls = studio
+    monkeypatch.setattr(worker, "reserve", lambda: False)
+    wait_for(client, submit(client), "failed")
+    assert not calls
+    monkeypatch.setattr(worker, "reserve", lambda: True)
+    monkeypatch.setattr(worker, "MAX_AUDIO", 10)
+    job = submit(client)
+    wait_for(client, job, "failed")
+    assert client.get(f"/jobs/{job}/audio").status_code == 404

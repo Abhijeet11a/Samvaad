@@ -1,7 +1,8 @@
 """Loopback-only gateway for the single-user development studio."""
 import os
 from pathlib import Path
-import sqlite3
+from services.policy import reserve
+from services.gateway.production import router
 
 import httpx
 from fastapi import FastAPI, Request, HTTPException
@@ -11,30 +12,12 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 PRIVATE = Path(__file__).resolve().parents[2] / ".private"
 SAMPLES = {"happy": "Happy", "sad": "Sad"}
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
 
 
 def available():
     return reserve(check_only=True)
-
-
-def reserve(check_only=False):
-    limit = os.getenv("SAMVAAD_LIVE_REQUESTS", "0")
-    if not os.getenv("SARVAM_API_KEY") or limit not in {str(i) for i in range(1, 13)}:
-        return False
-    PRIVATE.mkdir(exist_ok=True)
-    db = sqlite3.connect(PRIVATE / "usage.sqlite")
-    try:
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            db.execute("CREATE TABLE IF NOT EXISTS requests (at_utc TEXT DEFAULT CURRENT_TIMESTAMP)")
-            if db.execute("SELECT count(*) FROM requests").fetchone()[0] >= int(limit):
-                return False
-            if not check_only:
-                db.execute("INSERT INTO requests DEFAULT VALUES")
-            return True
-    finally:
-        db.close()
 
 
 @app.middleware("http")
@@ -43,7 +26,8 @@ async def restrict(request: Request, call_next):
         if request.headers.get("origin") != "http://127.0.0.1:5173":
             return JSONResponse({"detail": "Open the local studio to analyze a script."}, 403)
         size = request.headers.get("content-length", "")
-        if not size.isdigit() or len(size) > 5 or int(size) > 65000 or "transfer-encoding" in request.headers:
+        limit = 4_000_000 if request.url.path.startswith("/api/projects") else 65000
+        if not size.isdigit() or len(size) > 7 or int(size) > limit or "transfer-encoding" in request.headers:
             return JSONResponse({"detail": "Request too large."}, 413)
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
