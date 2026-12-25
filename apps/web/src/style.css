@@ -170,3 +170,83 @@ audio { width:100%; height:38px }
 @media(prefers-reduced-motion:reduce) {
   * { animation:none!important; transition:none!important }
 }
+
+.projects,.controls select { appearance:auto; max-width:100%; border:1px solid #42474e; padding:8px 10px }
+.projects { width:min(30vw,260px); margin-left:14px; text-overflow:ellipsis }
+.heading>div:first-child { flex:1 1 160px; min-width:0 }
+h1 input,.add input {
+  padding:0; border:1px solid transparent; border-radius:6px; background:transparent; color:inherit; width:100%;
+  min-width:0; text-overflow:ellipsis
+}
+h1 input { padding:3px 6px; margin-left:-6px; letter-spacing:inherit }
+h1 input:hover { border-color:var(--line) }
+.add input { border-color:#444952; padding:6px 8px; font-size:13px; background:var(--canvas); flex:1 }
+.add { display:flex; gap:6px; margin-bottom:16px; flex-wrap:wrap }
+.add small { width:100% }
+.add button { padding:6px 10px }
+.narrow { display:none }
+.saved { height:calc(100dvh - 147px); grid-template-columns:clamp(224px,18vw,290px) minmax(0,1fr) clamp(300px,24vw,375px) }
+.saved footer { padding:10px 15px }
+.saved .count { font-size:11px }
+.save:not(:disabled) { border-color:#a67d46; color:var(--amber) }
+.save:disabled { border-color:transparent }
+.badge { font-size:11px; float:right; color:#b3bec7; font-weight:600 }
+fieldset { padding:0; margin:0; min-width:0; border:none }
+.controls { font-size:13px; overflow-wrap:anywhere }
+.controls section { padding-bottom:20px }
+.controls h3 { margin-top:0; font-weight:800 }
+.controls label { display:block; margin:12px 0 0; font-size:12px; color:var(--quiet) }
+.controls label select { display:block; width:100%; color:var(--text); margin-top:5px; background:var(--canvas); font-weight:600 }
+.controls section>button { width:100%; margin-top:12px }
+.controls .quote { max-height:7em; overflow:auto; font-size:17px }
+.controls p { margin-top:12px }
+.controls textarea { margin-top:6px; padding:8px; min-height:70px; resize:vertical; font:inherit; color:var(--text); background:var(--canvas); border:1px solid var(--line); border-radius:6px }
+.controls .warning { color:#ffbf83 }
+.controls .pair { display:flex; align-items:center; gap:8px; justify-content:space-between }
+.pair label { flex:1; min-width:0 }
+.pair button { padding:6px; min-height:32px }
+.pair button:hover { color:#ffa397 }
+.person small,.take b { overflow-wrap:anywhere }
+.take,.job { display:flex; gap:10px; align-items:center; margin-top:10px; padding:10px 0; border-top:1px solid var(--line); font-size:12px }
+.take label { display:flex; gap:5px; align-items:center; cursor:pointer; margin-top:5px }
+.take input { margin:0 }
+.job { flex-wrap:wrap; color:var(--amber) }
+progress { width:72px }
+input,progress { accent-color:var(--amber) }
+details { margin-top:14px }
+summary { cursor:pointer; font-weight:700 }
+details input { width:100%; display:block }
+.transport {
+  position:sticky; bottom:0; z-index:1; min-height:79px; display:flex; align-items:center; gap:14px;
+  background:#171a1e; border-top:1px solid #42474e; box-shadow:0 -4px 10px #0002; padding:12px 24px; flex-wrap:wrap;
+  font-size:13px
+}
+.transport [role=alert] { color:#ffa893 }
+.transport [role=alert] button { display:inline-block }
+.transport button:first-child { color:var(--amber) }
+.readiness { margin-right:auto; overflow-wrap:anywhere }
+@media(max-width:1220px) {
+  .saved .count { width:100% }
+}
+@media(max-width:1090px) {
+  .saved { grid-template-columns:220px minmax(0,1fr); height:auto }
+  .saved .canvas { height:calc(100dvh - 147px); min-height:530px }
+  .narrow { display:flex; font-size:12px; color:var(--amber); padding:4px 6px }
+  .inspector-nav { display:flex; justify-content:space-between; margin-bottom:10px }
+  .controls section { max-width:600px }
+  .saved .line { scroll-margin:10px }
+}
+@media(max-width:760px) {
+  header { flex-wrap:wrap; height:auto; padding-block:10px }
+  .projects { order:3; width:100%; margin:0 }
+  .canvas { height:calc(100dvh - 115px) }
+  .saved .canvas { height:calc(100dvh - 220px) }
+  .saved .toolbar { gap:5px }
+  .saved .count { width:auto; margin-left:auto }
+  .saved footer { padding:8px 10px }
+  .transport { padding:10px; gap:6px; font-size:12px; position:static }
+  .readiness { width:100%; order:-1 }
+  .transport button { padding:6px 9px }
+  .person span { min-width:0 }
+  .person .avatar { min-width:36px }
+}

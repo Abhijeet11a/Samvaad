@@ -19,3 +19,54 @@ test("preserve ambiguous speakers and reject changed or stale results", () => {
   assert.throws(() => verifyAnalysis(result, text, "sarvam"))
   assert.throws(() => verifyAnalysis({ blocks: [{}], mode:"local" }, text,"local"))
 })
+import { preferred, castVoice, compatible } from "./script.ts"
+
+const line = {id:"line", spoken:"Hello", language:"", emotion:"neutral", sound:"none", selected:null}
+const speaker = {voice:"a", language:"en-IN"}
+const take = {id:"first", line:"line", state:"done", text:"Hello", ...speaker, emotion:"neutral", sound:"none"}
+
+test("playback excludes stale settings and failed takes by default", () => {
+  assert.equal(preferred(line,speaker,[{...take,state:"failed"},take]),take)
+  for (const changed of [{voice:"b"}, {language:"hi-IN"}, {emotion:"sad"}, {sound:"sigh"}, {text:"other"}, {line:"other"}]) {
+    assert.equal(compatible(line,speaker,{...take,...changed}), false)
+  }
+  assert.equal(preferred(line,undefined,[take]),undefined)
+})
+test("an explicit take can differ in settings but must match the original line", () => {
+  const selected = {...line, selected:"first", language:"hi-IN"}
+  assert.equal(preferred(selected,speaker,[{...take,id:"second",language:"hi-IN"},take]),take)
+  assert.equal(preferred(selected,speaker,[{...take,text:"other"}]),undefined)
+})
+test("casting uses an unassigned voice until the inventory is exhausted", () => {
+  assert.equal(castVoice(["a","b"],[speaker]),"b")
+  assert.equal(castVoice(["a"],[speaker]),"a")
+  assert.equal(castVoice([],[]),undefined)
+})
+
+test("prefer distinct voice identities and track changes in delivery settings", () => {
+  assert.equal(castVoice(["a_hi","b_en"],[{voice:"a_en"}]),"b_en")
+  for (const changed of [{pace:1.5},{pitch:-.1},{loudness:.5}]) {
+    assert.equal(compatible(line,speaker,{...take,...changed}),false)
+  }
+})
+import { voiceLabel, submitJob } from "./script.ts"
+
+test("voice labels retain the entire persona style", () => {
+  assert.equal(voiceLabel("kavya_hi_conversational"), "Kavya · HI · Conversational")
+  assert.equal(voiceLabel("ritu_hi_customer_warm"), "Ritu · HI · Customer Warm")
+  assert.notEqual(voiceLabel("a_en_ads_formal"), voiceLabel("a_en_ads_informal"))
+})
+
+test("cancel all also cancels the revision-bound request still in flight", async t => {
+  let cancelled = false
+  const calls = []
+  t.mock.method(globalThis, "fetch", async (url,options) => {
+    calls.push([url, JSON.parse(options.body)])
+    return Response.json({id:"job1",state:url.endsWith("/cancel") ? "cancelled" : "running"})
+  })
+  const request = submitJob({id:"studio",revision:7},"line",false,()=>cancelled)
+  cancelled = true
+  assert.equal((await request).state,"cancelled")
+  assert.equal(calls[0][1].revision,7)
+  assert.equal(calls[1][0],"/api/jobs/job1/cancel")
+})

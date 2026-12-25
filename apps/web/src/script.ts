@@ -33,3 +33,61 @@ export function verifyAnalysis(value: Analysis, text: string, mode: Mode) {
   }
   return value
 }
+
+export type Catalog = { voices:string[], languages:string[], emotions:string[], sounds:string[] }
+export type Character = { id:string, name:string, voice:string, language:string, color:string }
+type Delivery = { pace:number, pitch:number, loudness:number }
+export type Line = Omit<Block,"speaker"> & Delivery & {
+  id:string, spoken:string, character:string|null, language:string, emotion:string, sound:string, selected:string|null
+}
+export type Project = {
+  id:string, title:string, revision:number, text:string, mode:Mode, characters:Character[], lines:Line[]
+}
+export type Job = Delivery & {
+  id:string, line:string, state:"queued"|"running"|"done"|"failed"|"cancelled", text:string,
+  voice:string, language:string, emotion:string, sound:string, error:string|null, progress:number
+}
+
+export const baseVoice = (voice:string) => voice.split("_")[0]
+export function voiceLabel(voice:string) {
+  const [name,language,...style] = voice.split("_")
+  const title = (word:string) => word.charAt(0).toUpperCase() + word.slice(1)
+  return [title(name),language?.toUpperCase(),style.map(title).join(" ")].filter(Boolean).join(" · ")
+}
+export function castVoice(voices:string[], cast:Character[]) {
+  return voices.find(v=>!cast.some(c=>baseVoice(c.voice)===baseVoice(v))) ??
+    voices.find(v => !cast.some(c => c.voice === v)) ?? voices[0]
+}
+
+export function compatible(line:Line, actor:Character, take:Job) {
+  return take.line === line.id && take.text === line.spoken && actor.voice === take.voice &&
+    line.pace === take.pace && line.pitch === take.pitch && line.loudness === take.loudness &&
+    (line.language || actor.language) === take.language && line.emotion === take.emotion && line.sound === take.sound
+}
+
+export function preferred(line:Line, actor:Character|undefined, jobs:Job[]) {
+  if (!actor) return
+  const done = jobs.filter(t => t.state === "done" && t.line === line.id && t.text === line.spoken)
+  return done.find(t => t.id === line.selected) ?? done.find(t => compatible(line,actor,t))
+}
+
+export const activeJob = (job:Job) => job.state === "queued" || job.state === "running"
+
+export const cancelJob = (job:Job) => api<Job>("jobs/" + encodeURIComponent(job.id) + "/cancel",{})
+
+export async function submitJob(project:Project,line:string,force:boolean,cancelled:()=>boolean) {
+  const job = await api<Job>("jobs",{
+    project:project.id,revision:project.revision,line,intent:crypto.randomUUID(),force
+  })
+  return cancelled() && activeJob(job) ? cancelJob(job) : job
+}
+
+export async function api<T>(path:string, data?:unknown):Promise<T> {
+  const response = await fetch("/api/" + path, {
+    signal:AbortSignal.timeout(15000),
+    ...(data === undefined ? {} : {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)})
+  })
+  const result = await response.json().catch(() => null)
+  if (!response.ok || !result) throw Error(typeof result?.detail === "string" ? result.detail : "Studio unavailable. Try again.")
+  return result
+}

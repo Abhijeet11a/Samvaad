@@ -2,11 +2,11 @@
 
 Every character deserves a voice.
 
-A local, script-first voice studio for Hindi and English. Open the sample, select a character to jump to their first line, or choose **Edit** and analyze your own script. TXT and Markdown imports use UTF-8. You can try local analysis without a provider account.
+A local multilingual script and voice studio. Import UTF-8 TXT or Markdown, or try the sample without an account. Analyze the script and choose **Save project**. Then assign voices, adjust delivery per line and select takes for **Play story**.
 
 ## Run locally
 
-Use Python 3.11, Node 24 and pnpm 11.25.0. In PowerShell, from the repository root:
+Use Python 3.11, Node 24 and pnpm 11.25.0. From the repository root in PowerShell:
 
 ```powershell
 py -3.11 -m venv .venv
@@ -15,26 +15,19 @@ pnpm --dir apps/web install --frozen-lockfile
 .venv\Scripts\python studio.py
 ```
 
-On macOS or Linux use `python3.11` and `.venv/bin/python`. Open http://127.0.0.1:5173 and use Ctrl+C to stop. The editor holds unsaved changes in memory. Keep your original script.
+On macOS or Linux use `python3.11` and `.venv/bin/python`. Open http://127.0.0.1:5173 and use Ctrl+C to stop. The launcher starts Vite, a FastAPI gateway, a script director, a project store and one voice service with two workers. Keep ports 5173 and 8000–8003 local to a trusted single-user machine.
 
-## How it works
+## Optional live analysis and speech
 
-The browser calls a loopback FastAPI gateway on port 8000 through Vite. The gateway calls an independently running director on 8001. The director splits source text into ordered blocks using labels, screenplay cues and quoted speech. It flags unresolved speakers. Complex prose and unconventional formatting can require manual corrections.
+1. Copy .env.example to .env only if the latter is absent. Configure the API key locally. For authorized speech access, install the exact SDK version supplied by your provider in the virtual environment and configure the model. The speaker setting is only needed for the optional standalone smoke check.
+2. Check credits. Set SAMVAAD_LIVE_REQUESTS to a cumulative attempt limit from 1 to 33, then restart. Zero disables spending. The shared ledger in .private/usage.sqlite counts attempts including failed requests, segments and retries. It does not measure billed credits.
+3. Choose Sarvam 105B to send a script for contextual suggestions. Local analysis stays offline. Review speaker assignments, language and emotion before generation. Hindi and English have been exercised with live speech. Other language choices require manual review.
+4. Save changes before auditions or generation. Requests for long lines may use multiple segments. Cancellation discards late results but cannot reverse an in-flight charge. Reset the limit to zero and restart after testing.
 
-`POST /api/analyze` accepts `text` (up to 10,000 Unicode code points) and `mode` (local or sarvam). Each returned block contains text, kind, nullable speaker and nullable direction. Joining block text must reconstruct the input exactly. Sarvam 105B annotates existing blocks by index and receives at most 40 blocks. The gateway and browser reject source changes.
-
-## Optional provider checks
-
-Use a trusted, single-user machine only. Do not expose development ports. Local processes can access the preview. Check your credit balance before enabling live requests.
-
-Copy .env.example to .env only if .env does not already exist. Set the API key locally and choose a cumulative attempt limit from 1 to 12. Zero disables live calls. Restart the launcher. Only explicitly selected Sarvam analysis sends your script to the provider. Use content you have permission to process.
-
-For approved speech access, install the SDK version specified by your provider and configure its model and speaker locally. Run `python -m services.voice.smoke` in the virtual environment. This separate command requests two synthetic readings of one original line, validates WAV data and skips existing samples. Choose **Refresh samples** to listen. No public synthesis endpoint is exposed.
-
-The shared local attempt counter in .private/usage.sqlite includes failures and requests rejected downstream. It does not measure billed credits. Set the limit back to zero after testing. Never commit .env, private guides, audio, or credentials.
+Scripts support 10,000 characters and up to 40 blocks for live analysis. Use content you have permission to process. Saved projects, synthetic takes and usage records stay in .private/. Keep that directory and .env out of Git. Back up local data before moving the checkout.
 
 ## Verify
 
-Run `python -m pytest` in the virtual environment, then `pnpm --dir apps/web test` and `pnpm --dir apps/web build`. CI uses simulated provider responses. Live provider results require separate verification.
+Run `python -m pytest` in the virtual environment, then `pnpm --dir apps/web test` and `pnpm --dir apps/web build`. CI uses simulated provider responses. See [progress](docs/progress.md) for live checks and limitations.
 
-This prototype does not yet save projects, synthesize a full cast, verify speech or export a mix. Built with AI-assisted development using Codex.
+Built with AI-assisted development using Codex.
