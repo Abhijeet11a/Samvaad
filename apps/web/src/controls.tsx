@@ -137,6 +137,10 @@ export function Controls({project,catalog,production:p,index,focused,change,focu
         onClick={()=>p.submit([line.id],!!take)}>{pending ? "Generating…" : take ? "Regenerate take" : history[0]?.state==="failed" ? "Retry generation" : "Generate take"}</button>
       <small>{p.blocked ? p.allowance : "Auditions and generation use Sarvam credits."}</small>
       <Progress job={pending || history[0]} p={p}/>
+      {take && !line.selected && <>
+        <small>The story uses the latest matching take. Pin this one before regenerating to keep it in the mix.</small>
+        <button className="outline" onClick={()=>update({selected:take.id})}>Pin current take</button>
+      </>}
       {!!takes.length && actor && <h4>Takes · {takes.length}</h4>}
       {actor && takes.map((j,i)=><Take job={j} key={j.id} ordinal={takes.length-i} p={p} current={compatible(line,actor,j)}
         selected={j.id===take?.id} onSelect={()=>update({selected:j.id})}/>)}

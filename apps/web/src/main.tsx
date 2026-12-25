@@ -4,10 +4,11 @@ import { AddCharacter, Controls } from "./controls"
 import { api, voiceLabel, type Catalog, type Project } from "./script"
 import { useEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
-import { AudioLines, BookOpen, Check, ChevronDown, CircleAlert, FilePlus2, FileText, FileUp, LoaderCircle, ScanText, SlidersHorizontal, UsersRound } from "lucide-react"
+import { Moon, Sun, AudioLines, BookOpen, Check, ChevronDown, CircleAlert, FilePlus2, FileText, FileUp, LoaderCircle, ScanText, SlidersHorizontal, UsersRound } from "lucide-react"
 import "@fontsource-variable/manrope/index.css"
 import "@fontsource-variable/newsreader/index.css"
 import "./style.css"
+import { ScriptTools, type Tool } from "./ScriptTools"
 import { limit, readScript, verifyAnalysis, type Analysis, type Mode } from "./script"
 
 const sample = `The station clock strikes midnight. A train whistles in the distance.
@@ -47,6 +48,12 @@ function Studio() {
   const [dirty,setDirty] = useState(false)
   const [focused,focus] = useState("")
   const [saving,setSaving] = useState(false)
+  const [light,setLight] = useState(()=>localStorage.getItem("samvaad-theme")==="light")
+  useEffect(()=>{
+    document.documentElement.dataset.theme = light ? "light" : "dark"
+    localStorage.setItem("samvaad-theme",light ? "light" : "dark")
+  },[light])
+  const [tool,setTool] = useState<Tool>()
   const production = useProduction(project,!!status?.sarvam,dirty || !analysis || saving || editing,follow,refresh,status?.remaining)
   const studioRef = useLineMotion(editing ? null : project?.lines[index]?.id ?? index)
   const length = Array.from(text).length
@@ -198,11 +205,12 @@ function Studio() {
   }
 
   function replace(value:string, name:string) {
-    if (!canLeave()) return
+    if (!canLeave()) return false
     production.stop()
     setProject(undefined)
     focus("")
     edit(value,name)
+    return true
   }
 
   function jump(i:number) {
@@ -243,8 +251,9 @@ function Studio() {
         {projects.map(item=><option key={item.id} value={item.id}>{item.title}</option>)}
       </select>
       <div className="actions">
+        <button className="theme" aria-label={light ? "Use dark theme" : "Use light theme"} onClick={()=>setLight(!light)}>{light ? <Moon/> : <Sun/>}</button>
         <button disabled={locked} onClick={() => replace("", "Untitled script")}><FilePlus2/>New script</button>
-        <button className="outline" disabled={locked} onClick={() => file.current?.click()}><FileUp/>Import<span className="wide"> TXT / MD</span></button>
+        <button className="outline" disabled={locked} onClick={() => { production.stop(); setTool("Import script") }}><FileUp/>Import<span className="wide"> or dictate</span></button>
         <input type="file" hidden accept=".txt,.md" ref={file} onChange={async e => {
           const selected = e.target.files?.[0]
           e.target.value = ""
@@ -320,6 +329,11 @@ function Studio() {
           {controls && dirty && <button className="narrow outline" disabled={locked || !title.trim()} onClick={save}>Save changes</button>}
         </div>
         <h2><SlidersHorizontal/>Direction</h2>
+        {controls && !focused && <div className="script-actions">
+          <button className="outline" disabled={locked || dirty} onClick={()=>{ production.stop(); setTool("Translate") }}>Translate</button>
+          {line.kind === "dialogue" && <button className="outline" disabled={locked || dirty} onClick={()=>{ production.stop(); setTool("Review direction") }}>Review direction</button>}
+          {production.tracks[index]?.take && <button className="outline" disabled={locked || dirty} onClick={()=>{ production.stop(); setTool("Verify take") }}>Verify take</button>}
+        </div>}
         {controls ? <fieldset disabled={saving || busy}><Controls {...controls}/></fieldset> : line && !editing ? <>
           <p>Save this project to cast voices and generate takes.</p>
           <div className="detail">
@@ -341,6 +355,10 @@ function Studio() {
       </aside>
     </main>
     {!editing && production.transport}
+    {tool && <ScriptTools tool={tool} close={()=>setTool(undefined)} refresh={refresh}
+      live={!!status?.sarvam} remaining={status?.remaining} languages={catalog.languages}
+      project={project} index={index} take={production.tracks[index]?.take?.id}
+      local={()=>file.current?.click()} imported={replace} alternate={value=>{present(value); void list()}}/>}
   </>
 }
 

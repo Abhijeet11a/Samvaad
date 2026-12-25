@@ -1,0 +1,12 @@
+"""All assisted editing operations share the studio's durable request cap."""
+import os
+from asyncio import to_thread
+
+from fastapi import HTTPException
+from services import policy
+
+
+async def reserve():
+    if not await to_thread(policy.reserve):
+        raise HTTPException(403, "Live requests disabled or allowance exhausted.")
+    return os.environ["SARVAM_API_KEY"]

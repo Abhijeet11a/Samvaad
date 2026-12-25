@@ -1,0 +1,18 @@
+.script-actions,.tool-title { display:flex; align-items:center; flex-wrap:wrap; gap:6px }
+.script-actions { margin:12px 0 }
+.script-actions button { font-size:12px; padding:6px 9px }
+.script-tools {
+  color:var(--text); background:var(--panel); border:1px solid var(--line);
+  border-radius:14px; width:min(530px,94vw); max-height:88dvh; padding:20px;
+}
+.script-tools::backdrop { background:#090a0cc9 }
+.tool-title { justify-content:space-between }
+.script-tools fieldset,.script-tools[open] { display:grid; gap:14px; grid-template-columns:minmax(0,1fr) }
+.script-tools p,.script-tools label { color:var(--quiet); overflow-wrap:anywhere }
+.script-tools strong { color:var(--amber) }
+.script-tools input,.script-tools select,.script-tools textarea {
+  display:block; margin-top:6px; padding:10px; color:var(--text); width:100%; max-width:100%;
+  background:var(--canvas); border:1px solid var(--line); border-radius:6px; appearance:auto;
+}
+.script-tools textarea { resize:vertical; font-size:18px }
+.script-tools summary { cursor:pointer }

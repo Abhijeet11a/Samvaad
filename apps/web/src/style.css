@@ -250,3 +250,28 @@ details input { width:100%; display:block }
   .person span { min-width:0 }
   .person .avatar { min-width:36px }
 }
+
+.actions .theme { padding:6px }
+.actions .theme svg { display:block }
+:root[data-theme=light] {
+  color-scheme:light;
+  --canvas:#fbfaf7;
+  --panel:#f3f1ec;
+  --raised:#e7e4dd;
+  --line:#cdcac3;
+  --text:#24262a;
+  --quiet:#525a65;
+  --amber:#904800;
+  scrollbar-color:#a7a49e transparent;
+}
+[data-theme=light] :is(header,footer,.transport) { background:var(--panel) }
+[data-theme=light] :is(.switch,.line[aria-pressed=true]) { background:#f7ebda; border-color:#c8ac84 }
+[data-theme=light] :is(.outline,.picker,.projects,.controls select,.add input) { border-color:var(--line) }
+[data-theme=light] :is(.narration,.badge) { color:var(--quiet) }
+[data-theme=light] :is(.line strong,.avatar,.pair h3,.detail h3,.count svg) { filter:brightness(.52) }
+[data-theme=light] .primary { background:#ffc371; color:#281806 }
+[data-theme=light] :is([role=alert],.controls .warning) { color:#9c361b }
+@media(max-width:410px) {
+  .actions button:not(.theme) svg { display:none }
+  .actions button { padding-inline:4px }
+}

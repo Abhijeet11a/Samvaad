@@ -1,0 +1,148 @@
+"""Exercise assisted editing with synthetic media and a local mocked provider."""
+from io import BytesIO
+from unittest.mock import AsyncMock
+from uuid import uuid4
+import wave
+
+import httpx
+import pytest
+from fastapi import Response
+from fastapi.testclient import TestClient
+
+from services import policy
+from services.gateway import tools
+from services.gateway.main import app
+
+client = TestClient(app, base_url="http://127.0.0.1:8000",
+                    headers={"origin": "http://127.0.0.1:5173"})
+pdf = b"%PDF-1.7\n" + b"0" * 66000 + b"%%EOF"
+headers = {"content-type": "application/pdf"}
+
+
+@pytest.fixture
+def provider(monkeypatch, tmp_path):
+    monkeypatch.setattr(policy, "PRIVATE", tmp_path)
+    monkeypatch.setenv("SARVAM_API_KEY", "fixture")
+    monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "1")
+    requests, responses = [], []
+
+    async def send(self, request, **kwargs):
+        assert request.url.host == "api.sarvam.ai"
+        assert request.headers["api-subscription-key"] == "fixture"
+        await request.aread()
+        requests.append(request)
+        reply = responses.pop(0)
+        if isinstance(reply, int):
+            return httpx.Response(reply, request=request, text="private content")
+        return httpx.Response(200, request=request, json=reply)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    return requests, responses
+
+
+def test_alternate_preserves_lines_and_budget(provider):
+    requests, responses = provider
+    lines = [dict(id="one", language="hi-IN", text="हाँ"), dict(id="two", language="en-IN", text="No")]
+    responses.append({"translated_text": "Yes"})
+    response = client.post("/api/translate", json=dict(lines=lines, target="en-IN"))
+    assert response.json()["lines"] == [dict(id="one", language="en-IN", text="Yes"), lines[1]]
+    assert len(requests) == 1 and b"sarvam-translate:v1" in requests[0].content
+    assert policy.remaining_requests() == 0
+
+
+def test_no_partial_spend_on_invalid_or_over_budget_translation(provider):
+    lines = [dict(id=str(i), language="hi-IN", text="हाँ") for i in range(2)]
+    for payload, code in [(lines, 403), ([lines[0]] * 2, 422), ([dict(lines[0], language="??")], 422)]:
+        assert client.post("/api/translate", json=dict(lines=payload, target="en-IN")).status_code == code
+    assert not provider[0] and policy.remaining_requests() == 1
+
+
+def test_compare_combining_marks_repeats_and_unavailable_metadata():
+    result = tools.compare("माँ! DON’T go go.", {"transcript": "माँ dont go"})
+    assert result["missing"] == ["go"] and result["review"]
+    assert result["timestamps"] == [] and result["confidence"] is None
+    assert tools.compare("दिन", {"transcript": "दीन"})["unexpected"] == ["दीन"]
+    assert not tools.compare("HI।", {"transcript": "hi"})["review"]
+    assert tools.compare("HI", {"transcript": "hi", "language_probability": .3})["review"]
+
+
+def wav(seconds):
+    buffer = BytesIO()
+    with wave.open(buffer, "wb") as stream:
+        stream.setparams((1, 2, 8000, 0, "NONE", ""))
+        stream.writeframes(bytes(16000 * seconds))
+    return Response(buffer.getvalue())
+
+
+def test_verify_project_scoped_completed_audio(monkeypatch, provider):
+    requests, responses = provider
+    data = dict(project=str(uuid4()), take=str(uuid4()))
+    job = dict(id=data["take"], state="done", text="Welcome home")
+    monkeypatch.setattr(tools.production, "jobs", AsyncMock(return_value=[job]))
+    audio = AsyncMock(side_effect=[wav(31), wav(1)])
+    monkeypatch.setattr(tools.production, "audio", audio)
+    assert client.post("/api/verify", json=dict(data, take=str(uuid4()))).status_code == 404
+    assert client.post("/api/verify", json=data).status_code == 422
+    assert not requests
+    responses.append(dict(transcript="Welcome", language_probability=.97,
+                          words=[dict(text="Welcome", start=.2, end=.9)]))
+    result = client.post("/api/verify", json=data).json()
+    assert result == dict(transcript="Welcome", confidence=.97, review=True,
+                          missing=["home"], unexpected=[], timestamps=[dict(word="Welcome", start=.2, end=.9)])
+    assert requests[0].url.path == "/speech-to-text"
+    assert b"RIFF" in requests[0].content and b"saaras:v4" in requests[0].content
+
+
+def test_pdf_reading_order_and_charge_only_submission(provider):
+    requests, responses = provider
+    pages = [dict(page_num=2, blocks=[dict(reading_order=1, text="C")]),
+             dict(page_num=1, blocks=[dict(reading_order=2, text="B"), dict(reading_order=1, text="A")])]
+    responses.extend([dict(job_id="doc-1"), dict(status="completed"), dict(documents=[dict(pages=pages)])])
+    response = client.post("/api/document", content=pdf, headers=headers)
+    assert response.json() == {"text": "A\nB\nC"}
+    assert [r.url.path for r in requests] == ["/doc-ai/v1/job/" + key for key in
+                                             ("parse", "doc-1/status", "doc-1/results")]
+    assert pdf in requests[0].content and b"mixed" in requests[0].content
+    assert policy.remaining_requests() == 0
+
+
+def test_pdf_validation_before_spend(provider):
+    assert client.post("/api/document", content=pdf).status_code == 422
+    assert client.post("/api/document", content=b"fake", headers=headers).status_code == 422
+    assert client.post("/api/document", content=bytes(4_000_001), headers=headers).status_code == 413
+    assert not provider[0]
+
+
+@pytest.mark.parametrize("replies,code", [([429], 429), ([{}], 502),
+                                           ([dict(job_id="test"), dict(status="partially_completed")], 502)])
+def test_safe_document_errors(provider, replies, code):
+    provider[1].extend(replies)
+    response = client.post("/api/document", content=pdf, headers=headers)
+    assert response.status_code == code
+    assert "private content" not in response.text
+
+
+def test_prism_scopes_questions_and_preserves_direction(provider, monkeypatch):
+    from services.gateway import assistance
+    line = dict(id=str(uuid4()), character="a", text="Mira: Wait!", emotion="neutral", direction=None)
+    project = dict(lines=[line], characters=[dict(id="a", name="Mira")])
+    monkeypatch.setattr(assistance, "get_project", AsyncMock(return_value=project))
+    body = dict(project=str(uuid4()), line=str(uuid4()))
+    assert client.post("/api/review", json=body).status_code == 404
+    scores = dict(speaker=.1, emotion=.8, intent=.25)
+    provider[1].append({"answers": {key: {"noul": v} for key, v in scores.items()}})
+    assert client.post("/api/review", json=dict(body, line=line["id"])).json() == scores
+    assert provider[0][0].url.path == "/v2/systemone"
+    assert line["emotion"] == "neutral"
+
+
+@pytest.mark.parametrize("degraded,status", [(None, 200), ("unavailable", 502)])
+def test_dictate_distinct_endpoint_and_finished_text(provider, degraded, status):
+    headers = {"content-type": "audio/webm"}
+    assert client.post("/api/dictate", content=b"wrong", headers=headers).status_code == 422
+    provider[1].append(dict(text="Hello.", transcript="Um hello", degraded=degraded))
+    response = client.post("/api/dictate", content=bytes.fromhex("1a45dfa3")+bytes(70000), headers=headers)
+    assert response.status_code == status
+    if not degraded:
+        assert response.json() == {"text": "Hello."}
+    assert provider[0][0].url.path == "/v2/dictate"

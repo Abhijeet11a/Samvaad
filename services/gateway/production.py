@@ -119,3 +119,7 @@ async def audio(key: UUID):
 @router.post("/jobs/{key}/cancel")
 async def cancel(key: UUID):
     return await call(f"{JOBS}/{key}/cancel", {})
+
+@router.post("/alternate")
+async def alternate(data: dict):
+    return await call("http://127.0.0.1:8002/alternate", data)

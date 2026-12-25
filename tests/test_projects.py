@@ -63,3 +63,20 @@ def test_reanalysis_resolves_ambiguity_but_keeps_manual_choices(client):
     data.update(revision=3)
     again = client.post("/projects", json=data).json()["lines"][0]
     assert again["emotion"] == "fear" and again["direction"] == "Quiet, then surprised"
+
+
+def test_alternate_isolated_cast_and_revision(client):
+    source = client.post("/projects", json=scene("Mira: Mira!\nKai: Hello.")).json()
+    a, b = source["lines"]
+    body = dict(project=source["id"], revision=1,
+                lines=[dict(id=a["id"], text="मीरा!", language="hi-IN")])
+    draft = client.post("/alternate", json=body).json()
+    assert draft["id"] != source["id"]
+    assert draft["text"] == "Mira: मीरा!\nKai: Hello."
+    assert draft["characters"] == source["characters"]
+    assert draft["lines"][0]["language"] == "hi-IN"
+    assert draft["lines"][0]["character"] == a["character"]
+    assert draft["lines"][1] == b
+    assert client.get("/projects/" + source["id"]).json() == source
+    assert client.post("/alternate", json=dict(body, revision=0)).status_code == 409
+    assert client.post("/alternate", json=dict(body, lines=body["lines"]*2)).status_code == 422

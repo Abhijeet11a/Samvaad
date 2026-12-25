@@ -223,3 +223,48 @@ def update(key: Identifier, data: Project):
             after.manual_emotion = before.manual_emotion or before.emotion != after.emotion
             after.manual_note = before.manual_note or before.direction != after.direction
         return persist(db, data)
+
+class Replacement(Model):
+    id: Identifier
+    text: str = Field(min_length=1, max_length=10000)
+    language: str
+
+
+class Alternate(Model):
+    project: Identifier
+    revision: int
+    lines: list[Replacement] = Field(min_length=1)
+
+
+@app.post("/alternate")
+def alternate(data: Alternate):
+    changes = {b.id: b for b in data.lines}
+    with store() as db:
+        db.execute("BEGIN IMMEDIATE")
+        draft = load(db, data.project)
+        if draft.revision != data.revision:
+            raise HTTPException(409, "Reopen the updated source before creating a draft.")
+        if len(changes) != len(data.lines) or not changes.keys() <= {b.id for b in draft.lines}:
+            raise HTTPException(422, "Check the selected dialogue.")
+        for line in draft.lines:
+            line.selected = None
+            if line.id not in changes:
+                continue
+            change = changes[line.id]
+            text = change.text.strip()
+            if not text or change.language not in LANGUAGES:
+                raise HTTPException(422, "Check draft text and language.")
+            # Replace only the spoken suffix, even if the speaker name is repeated.
+            start = line.text.rstrip().rfind(line.spoken)
+            if start < 0 or not line.spoken or line.text.rstrip()[start:] != line.spoken:
+                raise HTTPException(422, "Reanalyze the source before translating edited speech.")
+            line.text = line.text[:start] + text + line.text[start+len(line.spoken):]
+            line.spoken = text
+            line.language = change.language
+        draft.text = "".join(line.text for line in draft.lines)
+        if len(draft.text) > 10000:
+            raise HTTPException(422, "Shorten the draft to 10,000 characters.")
+        draft.id = str(uuid4())
+        draft.title = draft.title[:68] + " (alternate)"
+        draft.revision = 0
+        return persist(db, draft)
