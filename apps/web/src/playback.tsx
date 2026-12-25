@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { Pause, Play, Square } from "lucide-react"
 import { activeJob, api, cancelJob, preferred, submitJob, type Job, type Project } from "./script"
 
-export function useProduction(project:Project|undefined, live:boolean, dirty:boolean, select:(i:number)=>void, refresh:()=>void) {
+export function useProduction(project:Project|undefined, live:boolean, dirty:boolean, select:(i:number)=>void, refresh:()=>void, remaining?:number|null) {
   const id = project?.id
   const [jobs,setJobs] = useState<Job[]>([])
   const [submitting,setSubmitting] = useState(false)
@@ -67,6 +67,8 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
       take ? "Ready" : !actor ? "Assign speaker" : history[0]?.state === "done" ? "Settings changed" : history[0]?.state
     return {line,actor,take,pending,history,status}
   })
+  const allowance = remaining === 0 ? "Local request limit reached. Check credits, raise SAMVAAD_LIVE_REQUESTS in .env and restart." :
+    live ? `Synthetic speech · ${remaining} local requests left` : "Live generation off. Check local configuration."
   const blocked = !loaded || submitting || dirty || !live
   const missing = tracks.filter(t => t.actor && !t.take && !t.pending)
   const ready = tracks.filter(t => t.take)
@@ -158,6 +160,6 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
     {error && <div role="alert">{error} <button onClick={() => { setTick(t=>t+1); setError("") }}>Refresh</button></div>}
   </div>
 
-  return {tracks,playing,play,stop,jobs,blocked,submit,cancel,transport,submitting}
+  return {allowance,tracks,playing,play,stop,jobs,blocked,submit,cancel,transport,submitting}
 }
 export type Production = ReturnType<typeof useProduction>

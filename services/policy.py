@@ -9,20 +9,33 @@ EMOTIONS = ('neutral', 'happy', 'sad', 'angry', 'fear', 'confused', 'lust', 'whi
 SOUNDS = ('none', 'LAUGH', 'CRY', 'SIGH', 'COUGH')
 
 
-def reserve(check_only=False):
+def _limit():
     limit = os.getenv("SAMVAAD_LIVE_REQUESTS", "0")
     if not os.getenv("SARVAM_API_KEY") or limit not in {str(i) for i in range(1, 34)}:
-        return False
+        return None
+    return int(limit)
+
+
+def remaining_requests():
+    limit = _limit()
+    return _ledger(limit, False) if limit else None
+
+
+def reserve():
+    limit = _limit()
+    return bool(limit and _ledger(limit, True))
+
+
+def _ledger(limit, consume):
     PRIVATE.mkdir(exist_ok=True)
     db = sqlite3.connect(PRIVATE / "usage.sqlite")
     try:
         with db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("CREATE TABLE IF NOT EXISTS requests (at_utc TEXT DEFAULT CURRENT_TIMESTAMP)")
-            if db.execute("SELECT count(*) FROM requests").fetchone()[0] >= int(limit):
-                return False
-            if not check_only:
+            remaining = max(0, limit - db.execute("SELECT count(*) FROM requests").fetchone()[0])
+            if consume and remaining:
                 db.execute("INSERT INTO requests DEFAULT VALUES")
-            return True
+            return remaining
     finally:
         db.close()

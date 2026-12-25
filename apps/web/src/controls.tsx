@@ -135,7 +135,7 @@ export function Controls({project,catalog,production:p,index,focused,change,focu
       <small>Notes are for review. Only the controls shape the audio.</small>
       <button className="primary" disabled={p.blocked || !actor || !!pending}
         onClick={()=>p.submit([line.id],!!take)}>{pending ? "Generating…" : take ? "Regenerate take" : history[0]?.state==="failed" ? "Retry generation" : "Generate take"}</button>
-      <small>Auditions and generation use Sarvam credits.</small>
+      <small>{p.blocked ? p.allowance : "Auditions and generation use Sarvam credits."}</small>
       <Progress job={pending || history[0]} p={p}/>
       {!!takes.length && actor && <h4>Takes · {takes.length}</h4>}
       {actor && takes.map((j,i)=><Take job={j} key={j.id} ordinal={takes.length-i} p={p} current={compatible(line,actor,j)}

@@ -1,7 +1,7 @@
 """Loopback-only gateway for the single-user development studio."""
 import os
 from pathlib import Path
-from services.policy import reserve
+from services.policy import reserve, remaining_requests
 from services.gateway.production import router
 
 import httpx
@@ -14,10 +14,6 @@ SAMPLES = {"happy": "Happy", "sad": "Sad"}
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
-
-
-def available():
-    return reserve(check_only=True)
 
 
 @app.middleware("http")
@@ -36,7 +32,8 @@ async def restrict(request: Request, call_next):
 
 @app.get("/api/status")
 def status():
-    return {"sarvam": available(), "samples": [
+    remaining = remaining_requests()
+    return {"sarvam": bool(remaining), "remaining": remaining, "samples": [
         {"label": label, "url": f"/api/samples/{key}"}
         for key, label in SAMPLES.items() if (PRIVATE / f"{key}.wav").is_file()
     ]}

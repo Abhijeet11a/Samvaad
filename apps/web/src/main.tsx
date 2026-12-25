@@ -22,7 +22,7 @@ Kabir: Let it go. We have the whole night.
 
 The platform lights flicker back to life.`
 
-type Status = { sarvam: boolean, samples: { label:string, url:string }[] }
+type Status = { remaining:number|null, sarvam: boolean, samples: { label:string, url:string }[] }
 const colors = ["#efb365", "#81cec1", "#e7a4b3", "#acb7ff", "#a9d58b"]
 const label = (speaker: string | null) => speaker ?? "Review speaker"
 const number = (n: number) => String(n + 1).padStart(2, "0")
@@ -47,7 +47,7 @@ function Studio() {
   const [dirty,setDirty] = useState(false)
   const [focused,focus] = useState("")
   const [saving,setSaving] = useState(false)
-  const production = useProduction(project,!!status?.sarvam,dirty || !analysis || saving || editing,follow,refresh)
+  const production = useProduction(project,!!status?.sarvam,dirty || !analysis || saving || editing,follow,refresh,status?.remaining)
   const studioRef = useLineMotion(editing ? null : project?.lines[index]?.id ?? index)
   const length = Array.from(text).length
   const blocks = (analysis && project && production.tracks.map(t=>({...t.line,speaker:t.actor?.name ?? null}))) || analysis?.blocks || []
@@ -123,7 +123,7 @@ function Studio() {
       const response = await fetch("/api/status", { signal:AbortSignal.timeout(6000) })
       if (!response.ok) throw Error()
       const data: Status = await response.json()
-      setStatus({sarvam:data.sarvam === true, samples:data.samples.filter(s => s.url.startsWith("/api/"))})
+      setStatus({remaining:data.remaining,sarvam:data.sarvam === true, samples:data.samples.filter(s => s.url.startsWith("/api/"))})
       if (!data.sarvam) setMode("local")
     } catch {
       setStatus(undefined)

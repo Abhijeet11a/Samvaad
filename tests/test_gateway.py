@@ -12,7 +12,7 @@ def test_boundaries(monkeypatch, tmp_path):
     monkeypatch.delenv("SARVAM_API_KEY", raising=False)
     assert client.post("/api/analyze", json=payload).status_code == 403
     assert client.get("/api/status", headers={"host":"evil.example"}).status_code == 400
-    assert client.get("/api/status").json() == {"samples": [], "sarvam": False}
+    assert client.get("/api/status").json() == {"samples": [], "sarvam": False, "remaining": None}
     assert client.post("/api/analyze", headers=origin, json=dict(payload, mode="sarvam")).status_code == 403
     assert client.post("/api/analyze", headers=origin, json=dict(payload, text="x"*10001)).status_code == 422
     assert client.get("/api/samples/unknown").status_code == 404
@@ -22,9 +22,11 @@ def test_budget(tmp_path, monkeypatch):
     monkeypatch.setattr(policy, "PRIVATE", tmp_path)
     monkeypatch.setenv("SARVAM_API_KEY", "fixture")
     monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "1")
+    assert client.get("/api/status").json()["remaining"] == 1
     assert gateway.reserve()
     assert not gateway.reserve()
-    assert not gateway.available()
+    status = client.get("/api/status").json()
+    assert status["remaining"] == 0 and not status["sarvam"]
 
 
 def test_safe_provider_failures(monkeypatch):
