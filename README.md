@@ -1,33 +1,32 @@
 # Samvaad · संवाद
 
-Every character deserves a voice.
+**Every character deserves a voice.**
 
-A local multilingual script and voice studio. Import UTF-8 TXT or Markdown, or try the sample without an account. Analyze the script and choose **Save project**. Then assign voices, adjust delivery per line and select takes for **Play story**.
+Samvaad is a script-first voice production studio for storytellers, audiobook creators and audio drama teams. It turns written narration and dialogue into an expressive, editable performance while keeping the author's words intact. Creators can cast recurring characters, direct individual lines, compare takes and regenerate one line without rebuilding the story.
 
-## Run locally
+## What works today
 
-Use Python 3.11, Node 24 and pnpm 11.25.0. From the repository root in PowerShell:
+- Paste a script or import UTF-8 TXT and Markdown files. Local parsing identifies narration and speakers, and flags ambiguous attribution for review.
+- Use Sarvam 105B for contextual character analysis and performance suggestions. The original script remains the source of the spoken words.
+- Save projects with persistent character IDs, voice assignments and line settings. Add or remove characters as the cast changes.
+- Choose a language per line while keeping a character's assigned voice. Hindi and English have been tested with live speech.
+- Adjust supported emotion, vocal sound, pace, pitch and loudness controls. Audition voices and generate independent takes with Sarvam's latest TTS model.
+- Compare takes, select the preferred recording, regenerate selected lines and play the full story in order.
 
-```powershell
-py -3.11 -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
-pnpm --dir apps/web install --frozen-lockfile
-.venv\Scripts\python studio.py
-```
+## How it is built
 
-On macOS or Linux use `python3.11` and `.venv/bin/python`. Open http://127.0.0.1:5173 and use Ctrl+C to stop. The launcher starts Vite, a FastAPI gateway, a script director, a project store and one voice service with two workers. Keep ports 5173 and 8000–8003 local to a trusted single-user machine.
+The React and TypeScript studio calls a FastAPI gateway. Separate services handle project storage, script direction and voice synthesis. Projects and audio jobs persist locally. Two bounded voice workers process requests in the background with caching, cancellation and a local request allowance. A completed take stays attached to its source line, so changes to another line do not require regenerating it.
 
-## Optional live analysis and speech
+The two live Sarvam integrations are **Sarvam 105B** for script direction and **Sarvam's latest TTS model** for expressive speech. Automated tests use controlled provider responses. A live Hindi and English story test covered character casting, language switching, take comparison, selective regeneration and browser playback.
 
-1. Copy .env.example to .env only if the latter is absent. Configure the API key locally. For authorized speech access, install the exact SDK version supplied by your provider in the virtual environment and configure the model. The speaker setting is only needed for the optional standalone smoke check.
-2. Check credits. Set SAMVAAD_LIVE_REQUESTS to a cumulative attempt limit from 1 to 33, then restart. Zero disables spending. The shared ledger in .private/usage.sqlite counts attempts including failed requests, segments and retries. It does not measure billed credits.
-3. Choose Sarvam 105B to send a script for contextual suggestions. Local analysis stays offline. Review speaker assignments, language and emotion before generation. Hindi and English have been exercised with live speech. Other language choices require manual review.
-4. Save changes before auditions or generation. Requests for long lines may use multiple segments. Cancellation discards late results but cannot reverse an in-flight charge. Reset the limit to zero and restart after testing.
+## Quickstart
 
-Scripts support 10,000 characters and up to 40 blocks for live analysis. Use content you have permission to process. Saved projects, synthetic takes and usage records stay in .private/. Keep that directory and .env out of Git. Back up local data before moving the checkout.
+Requirements are Python 3.11, Node.js 24 and pnpm 11.25.0. From the repository root, create a Python virtual environment, install `requirements.txt`, run `pnpm --dir apps/web install --frozen-lockfile`, then start `studio.py` with the virtual environment's Python. Open `http://127.0.0.1:5173` to try local script analysis. Live Sarvam features require your own authorized access and server-side environment configuration.
 
-## Verify
+Run `python -m pytest`, `pnpm --dir apps/web test` and `pnpm --dir apps/web build` to verify the checkout. [Development progress](docs/progress.md) records completed checks and limitations. [GitHub Actions](https://github.com/Abhijeet11a/Samvaad/actions) runs the automated checks on each push.
 
-Run `python -m pytest` in the virtual environment, then `pnpm --dir apps/web test` and `pnpm --dir apps/web build`. CI uses simulated provider responses. See [progress](docs/progress.md) for live checks and limitations.
+## Current limits
+
+Samvaad is a local, single-user preview. The eleven documented language options are available, with live quality checks completed for Hindi and English. Speech verification, a waveform timeline, final audio export and public deployment are planned. Cancellation cannot reverse a provider request already in progress. The local request counter measures attempts rather than billed credits.
 
 Built with AI-assisted development using Codex.
