@@ -1,4 +1,10 @@
 """Optional direction checks and short-form voice entry."""
+import asyncio
+from io import BytesIO
+import subprocess
+import wave
+from imageio_ffmpeg import get_ffmpeg_exe
+from services.policy import remaining_requests
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
@@ -45,6 +51,37 @@ async def review(data: Review):
         return scores
 
 
+def clips(audio, mime):
+    # Decode once. Bound PCM to slightly beyond three minutes to detect overflow.
+    try:
+        pcm = subprocess.run([
+            get_ffmpeg_exe(), "-v", "error", "-xerror", "-protocol_whitelist", "pipe",
+            "-f", "webm" if mime == "audio/webm" else "mov", "-i", "pipe:0",
+            "-t", "181", "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"
+        ], input=audio, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=15, check=True).stdout
+    except (subprocess.SubprocessError, OSError):
+        raise HTTPException(422, "Could not decode this recording.") from None
+    if not pcm or len(pcm) > 180 * 32000:
+        raise HTTPException(422, "Record between one second and three minutes.")
+    result = []
+    start = 0
+    while start < len(pcm):
+        end = min(start + 29 * 32000, len(pcm))
+        if end < len(pcm):
+            # Prefer the quietest 40 ms in the preceding three seconds.
+            def energy(offset):
+                return sum(abs(n) for n in memoryview(pcm)[offset-640:offset+640].cast("h"))
+            end = min(range(end - 3 * 32000, end, 640), key=energy)
+        buffer = BytesIO()
+        with wave.open(buffer, "wb") as wav:
+            wav.setparams((1, 2, 16000, 0, "NONE", ""))
+            wav.writeframes(pcm[start:end])
+        result.append(buffer.getvalue())
+        start = end
+    return result
+
+
 @router.post("/dictate")
 async def dictate(request: Request):
     audio = await request.body()
@@ -52,13 +89,21 @@ async def dictate(request: Request):
     if not ((mime == "audio/webm" and audio.startswith(bytes.fromhex("1a45dfa3")))
             or (mime == "audio/mp4" and audio[4:8] == b"ftyp")):
         raise HTTPException(422, "Record a WebM or MP4 voice note.")
+    parts = await asyncio.to_thread(clips, audio, mime)
+    if (await asyncio.to_thread(remaining_requests) or 0) < len(parts):
+        raise HTTPException(403, "Not enough requests left for this recording.")
     async with provider() as client:
-        result = await submit(client, "/v2/dictate",
-                              files={"file": ("note." + mime.split("/")[1], audio, mime)},
-                              data={"mode": "transcribe", "style": '{"preset":"clean"}'})
-        if result.get("degraded"):
-            raise HTTPException(502, "Dictate could not finish the note. Your script is unchanged.")
-        text = result["text"].strip()
+        words = []
+        for part in parts:
+            if await request.is_disconnected():
+                raise HTTPException(409, "Transcription cancelled.")
+            result = await submit(client, "/v2/dictate",
+                                  files={"file": ("note.wav", part, "audio/wav")},
+                                  data={"mode": "transcribe", "style": '{"preset":"clean"}'})
+            if result.get("degraded"):
+                raise HTTPException(502, "Dictate could not finish the note. Your script is unchanged.")
+            words.append(result["text"].strip())
+        text = " ".join(filter(None, words))
         if not text:
             raise HTTPException(422, "No speech detected.")
         return {"text": text}

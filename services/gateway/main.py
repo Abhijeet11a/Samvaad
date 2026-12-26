@@ -97,6 +97,8 @@ async def analyze(request: Request):
             # mistakes the speaker cue for part of the narration.
             for block in body["blocks"]:
                 if speaker := labelled_speaker(block["text"]):
+                    if (block.get("speaker") or "").casefold() != speaker.casefold():
+                        block.pop("voice_type", None)
                     block["speaker"] = speaker
                     block["kind"] = "narration" if speaker == "Narrator" else "dialogue"
             await languages.enrich(body, request)

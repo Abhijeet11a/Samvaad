@@ -35,7 +35,7 @@ Mixed-language detection combines script heuristics and optional language assist
 | [Saaras](https://docs.sarvam.ai/api/api-guides-tutorials/speech-to-text/rest-api) | Compare a take of up to 30 seconds with its script. Confidence refers to language detection. Recognition differences need listening review. |
 | [Translate](https://docs.sarvam.ai/api/api-guides-tutorials/models/sarvam-translate) | Preview up to 2,000 characters per line |
 | [Document AI](https://docs.sarvam.ai/doc-ai/parse/response-format) | Extract reading-order text from a PDF up to 4 MB, including scans |
-| [Dictate](https://docs.sarvam.ai/api/api-guides-tutorials/dictate/overview) | Record locally for up to 25 seconds and listen before sending a note for cleaned-up text |
+| [Dictate](https://docs.sarvam.ai/api/api-guides-tutorials/dictate/overview) | Record locally for up to three minutes including pauses (up to seven requests) and listen before sending a note for cleaned-up text |
 | [Prism](https://docs.sarvam.ai/api/token-factory/models/sarvam-prism) | Estimate whether a dialogue choice needs manual review using the line and its neighbors |
 | [Language Identification](https://docs.sarvam.ai/api-reference/text/identify-language) | Check language and script for ambiguous passages during assisted direction |
 | [Transliteration](https://docs.sarvam.ai/api-reference/text/transliterate-text) | Render selected Roman Hindi words in Devanagari for speech while retaining English spans |

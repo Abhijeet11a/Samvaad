@@ -46,7 +46,7 @@ def provider(monkeypatch):
     async def fake_send(self, request, **kwargs):
         requests.append(request)
         return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({
-            "labels": [{"index": 0, "kind": "dialogue", "speaker": "Aanya",
+            "labels": [{"index": 0, "kind": "dialogue", "speaker": "Aanya", "voice_type": "female", "hindi_hi": [],
                         "direction": "Quiet, because the child is sleeping."}]
         })}}]}, request=request)
 
@@ -66,6 +66,7 @@ def test_live_annotates_without_rewriting(provider):
     assert response.json()["mode"] == "sarvam"
     block, = response.json()["blocks"]
     assert block["text"] == text
+    assert block["voice_type"] == "female"
     assert block["direction"].startswith("Quiet")
     request, = provider
     payload = json.loads(request.content)

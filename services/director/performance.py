@@ -27,6 +27,20 @@ ANCHORS = HINDI - AMBIGUOUS
 WORD = re.compile(r"[A-Za-z]+(?:['’][A-Za-z]+)*")
 
 
+def particles(text, indices):
+    occurrences = iter(range(len(text)))
+    def replace(match):
+        index = next(occurrences)
+        before, after = text[:match.start()], text[match.end():]
+        if not re.search(r"[\w\u0900-\u097f]\s+$", before) or re.search(
+                r"\b(?:say|said|saying|says|hello|wave|waved)\s+$", before, re.I):
+            return match[0]
+        if index in indices or re.match(r"\s+(?:toh|hai|hain|tha|thi|hoon|नहीं|तो|है|नही|nahi[n]?)\b", after, re.I):
+            return "ही"
+        return match[0]
+    return re.sub(r"\bhi\b", replace, text, flags=re.I)
+
+
 def hindi_spans(text):
     spans, start, end = [], None, 0
     for m in WORD.finditer(text):
@@ -100,7 +114,7 @@ def delivery(spoken, cues, direction, previous):
     soft = any(c in {"softly", "whispering", "gently", "quietly"} for c in cues)
     measured = any(c in {"calmly", "thoughtfully", "hesitantly", "slowly", "reassuringly"} for c in cues)
     response = previous and previous.spoken.rstrip('”" ').endswith("?")
-    phrasing = ("Leave room for the hesitation" if hesitation else
+    phrasing = ("Keep the hesitation brief" if hesitation else
                 "Answer the preceding question" if response else
                 "Continue the thought" if previous else "Set the scene")
     note = direction or f"{emotion}: {phrasing}."
@@ -108,5 +122,5 @@ def delivery(spoken, cues, direction, previous):
         note = (", ".join(cues).capitalize() + ". " + note)[:500]
     return dict(emotion=emotion, sound=sound, direction=note,
                 loudness=.82 if soft else 1,
-                pace=.92 if soft or measured or hesitation or emotion == "sad" else
+                pace=.92 if soft or measured or emotion == "sad" else
                      1.06 if emotion in ("angry", "shout") or "quickly" in cues else 1)

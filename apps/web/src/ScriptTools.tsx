@@ -25,7 +25,7 @@ const percent = (n:number) => Math.round(n*100) + "%"
 async function post<T>(path:string,data:object,signal:AbortSignal):Promise<T> {
   const binary = data instanceof Blob
   const response = await apiFetch("/api/" + path, {
-    method:"POST", signal:AbortSignal.any([signal,AbortSignal.timeout(180000)]),
+    method:"POST", signal:AbortSignal.any([signal,AbortSignal.timeout(path==="dictate"?310000:180000)]),
     headers:{"Content-Type":binary ? data.type.split(";")[0] : "application/json"},
     body:binary ? data : JSON.stringify(data)
   })
@@ -36,17 +36,18 @@ async function post<T>(path:string,data:object,signal:AbortSignal):Promise<T> {
 }
 
 function VoiceNote({ready,recording}:{ready:(note?:Blob)=>void,recording:(active:boolean)=>void}) {
-  const [state,setState] = useState<"idle"|"asking"|"recording">("idle")
+  const [state,setState] = useState<"idle"|"asking"|"recording"|"paused">("idle")
   const [error,setError] = useState("")
   const [url,setUrl] = useState("")
   const recorder = useRef<MediaRecorder | null>(null)
   const disposed = useRef(false)
   const timer = useRef<number>(0)
+  const [seconds,setSeconds] = useState(0)
   useEffect(()=>{
     disposed.current = false
     return ()=>{
       disposed.current = true
-      clearTimeout(timer.current)
+      clearInterval(timer.current)
       recorder.current?.stream.getTracks().forEach(track=>track.stop())
     }
   },[])
@@ -65,12 +66,12 @@ function VoiceNote({ready,recording}:{ready:(note?:Blob)=>void,recording:(active
         stream.getTracks().forEach(track=>track.stop())
         return
       }
-      const current = recorder.current = new MediaRecorder(stream,{mimeType})
+      const current = recorder.current = new MediaRecorder(stream,{mimeType,audioBitsPerSecond:64000})
       const chunks:Blob[] = []
       current.ondataavailable = e=>chunks.push(e.data)
       current.onerror = ()=>setError("Recording failed. Check your microphone.")
       current.onstop = ()=>{
-        clearTimeout(timer.current)
+        clearInterval(timer.current)
         current.stream.getTracks().forEach(track=>track.stop())
         if (disposed.current) return
         recording(false)
@@ -84,7 +85,13 @@ function VoiceNote({ready,recording}:{ready:(note?:Blob)=>void,recording:(active
       setUrl("")
       ready()
       setState("recording")
-      timer.current = window.setTimeout(()=>{ if (current.state==="recording") current.stop() },25000)
+      setSeconds(0)
+      const started = performance.now()
+      timer.current = window.setInterval(()=>{
+        const elapsed = Math.floor((performance.now()-started)/1000)
+        setSeconds(elapsed)
+        if (elapsed>=179 && current.state!=="inactive") current.stop()
+      },250)
     } catch {
       stream?.getTracks().forEach(track=>track.stop())
       recording(false)
@@ -94,8 +101,16 @@ function VoiceNote({ready,recording}:{ready:(note?:Blob)=>void,recording:(active
   }
 
   return <>
-    <p>Record up to 25 seconds locally. Listen before sending to Sarvam Dictate.</p>
-    {state==="recording" ? <button className="primary press" onClick={()=>{ if (recorder.current?.state==="recording") recorder.current.stop() }}>Stop recording</button>
+    <p>Record locally for up to 3 minutes including pauses. Listen before sending to Sarvam Dictate (up to 7 requests).</p>
+    {state==="recording" || state==="paused" ? <>
+      <span role="timer">{seconds}s / 180s </span>
+      <button className="outline" onClick={()=>{
+        const mic = recorder.current
+        if (mic?.state==="recording") { mic.pause(); setState("paused") }
+        else if (mic?.state==="paused") { mic.resume(); setState("recording") }
+      }}>{state==="paused"?"Resume":"Pause"}</button>
+      <button className="primary press" onClick={()=>recorder.current?.stop()}>Stop recording</button>
+    </>
       : <button className="outline" disabled={state==="asking"} onClick={start}>{state==="asking" ? "Waiting for microphone…" : "Start recording"}</button>}
     {url && <audio controls aria-label="Voice note preview" src={url}/>}
     {error && <p role="alert">{error}</p>}
@@ -256,7 +271,7 @@ export function ScriptTools({tool,close,refresh,live,languages,project,index,tak
       </>}
     </fieldset>
     {busy && <div role="status"><div className="skeleton"/>
-      <p>{pdf?"Uploading and extracting PDF text…":file?"Reading text…":"Working…"} You can cancel here. Processing already started may finish.</p>
+      <p>{tool==="Dictate"?"Transcribing in order…":pdf?"Uploading and extracting PDF text…":file?"Reading text…":"Working…"} You can cancel here. Processing already started may finish.</p>
       <button className="outline" onClick={()=>{request.current?.abort();setBusy(false)}}>Cancel request</button></div>}
     {error && <p role="alert">{error}</p>}
   </dialog>

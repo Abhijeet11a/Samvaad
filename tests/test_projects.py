@@ -123,3 +123,32 @@ def test_alternate_isolated_cast_and_revision(client):
     assert client.get("/projects/" + source["id"]).json() == source
     assert client.post("/alternate", json=dict(body, revision=0)).status_code == 409
     assert client.post("/alternate", json=dict(body, lines=body["lines"]*2)).status_code == 422
+
+
+def test_contextual_cast_and_particles(client):
+    text = "Aarav: Hi, Riya! Chai hi toh hai.\nRiya: Hi Aarav.\nAARAV: ठीक है।"
+    data = scene(text, automatic=True)
+    data["blocks"][1]["voice_type"] = "female"
+    data["blocks"][2]["voice_type"] = "male"
+    result = client.post("/projects", json=data).json()
+    assert result["text"] == text
+    assert [c["voice"].split("_")[0] for c in result["characters"]] == ["shubh", "ishita"]
+    assert result["lines"][0]["spoken"] == "Hi, Riya! Chai ही toh hai."
+    assert result["lines"][1]["spoken"] == "Hi Aarav."
+
+
+def test_ambiguous_cast_and_english(client):
+    data = scene("Sam: Say hi to him.\nSam: Hi there!", automatic=True)
+    for block, hint in zip(data["blocks"], ("male", "female")):
+        block["voice_type"] = hint
+    result = client.post("/projects", json=data).json()
+    assert result["characters"][0]["voice"] == main.cast("Sam", "en-IN", []).voice
+    assert result["lines"][0]["spoken"] == "Say hi to him."
+    assert main.particles("Hi, just tum hi", [1]) == "Hi, just tum ही"
+
+
+def test_brief_hesitation():
+    from services.voice.worker import segments
+    job = dict(text="Hmmmm... chai", emotion="neutral", sound="none")
+    assert list(segments(job)) == ["Hm, chai"]
+    assert job["text"] == "Hmmmm... chai"

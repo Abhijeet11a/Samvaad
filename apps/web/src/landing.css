@@ -19,7 +19,8 @@
 .composer:focus-within { border-color:color-mix(in srgb,var(--amber) 58%,var(--line)) }
 .writing-area { padding:24px 26px 14px }
 .writing-area textarea { display:block; font:430 21px/1.5 "Newsreader Variable",Georgia,serif; height:clamp(154px,21vh,230px); padding:0; resize:vertical; min-height:110px }
-.writing-area textarea:focus-visible { outline-offset:6px; outline-width:1px }
+.writing-area textarea:focus-visible { outline:none }
+.composer:has(.writing-area textarea:focus-visible) { outline:2px solid var(--amber); outline-offset:3px }
 .writing-area textarea::placeholder { color:var(--quiet); opacity:.83 }
 .writing-area:has(.brief) textarea { height:110px }
 .meta,.compose-actions { justify-content:space-between; gap:8px; flex-wrap:wrap; color:var(--quiet); font-size:12px }

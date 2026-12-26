@@ -229,7 +229,8 @@ def test_prism_scopes_questions_and_preserves_direction(provider, monkeypatch):
 
 
 @pytest.mark.parametrize("degraded,status", [(None, 200), ("unavailable", 502)])
-def test_dictate_distinct_endpoint_and_finished_text(provider, degraded, status):
+def test_dictate_distinct_endpoint_and_finished_text(provider, degraded, status, monkeypatch):
+    monkeypatch.setattr("services.gateway.assistance.clips", lambda *_: [b"clip"])
     headers = {"content-type": "audio/webm"}
     assert client.post("/api/dictate", content=b"wrong", headers=headers).status_code == 422
     provider[1].append(dict(text="Hello.", transcript="Um hello", degraded=degraded))
@@ -260,3 +261,21 @@ def test_draft_token_exhaustion_keeps_reasoning_private(provider):
     assert response.status_code == 502
     assert response.json() == {"detail": "Incomplete draft. Try a shorter brief."}
     assert len(requests) == 1
+
+
+def test_long_dictation(provider, monkeypatch):
+    import subprocess
+    from imageio_ffmpeg import get_ffmpeg_exe
+    from services.gateway.assistance import clips
+    audio = subprocess.check_output([get_ffmpeg_exe(), "-loglevel", "error", "-f", "lavfi",
+        "-i", "sine=frequency=220:duration=65", "-c:a", "libopus", "-f", "webm", "-"])
+    parts = clips(audio, "audio/webm")
+    frames = [wave.open(BytesIO(part)).getnframes() for part in parts]
+    assert len(parts) == 3 and sum(frames) == 65 * 16000 and max(frames) <= 29 * 16000
+    headers = {"content-type": "audio/webm"}
+    assert client.post("/api/dictate", content=audio, headers=headers).status_code == 403
+    assert not provider[0]
+    monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "3")
+    provider[1].extend({"text": word} for word in ("One", "two", "three"))
+    assert client.post("/api/dictate", content=audio, headers=headers).json() == {"text": "One two three"}
+    assert len(provider[0]) == 3

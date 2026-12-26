@@ -172,7 +172,10 @@ class Failure(Exception):
 def segments(job):
     emotion = "" if job["emotion"] == "neutral" else f"<{job['emotion']}>"
     sound = "" if job["sound"] == "none" else f"[{job['sound']}]"
-    text = job["text"]
+    # Keep the editable words intact. Avoid feeding long vowels and pauses to TTS.
+    text = re.sub(r"\b(hm{2,}|um+|uh+)(?:\.{2,}|…+)", lambda m:
+                  {"h": "Hm", "u": "Um" if "m" in m[1].lower() else "Uh"}[m[1][0].lower()]
+                  + ("," if m.string[m.end():].strip() else "."), job["text"], flags=re.I)
     while text.strip():
         prefix = emotion + sound
         limit = 500 - len(prefix)
@@ -241,6 +244,8 @@ def synthesize(job, stop):
             audio_format = params
             if output.tell() + len(frames) > MAX_TAKE:
                 raise Failure("Take too large. Split this dialogue.")
+            if re.fullmatch(r"\s*(?:hm+|um+|uh+)[.…,\s]*", job["text"], re.I):
+                frames = frames[:int(params[2] * .75) * params[0] * params[1]]
             output.write(frames)
         with database() as db:
             db.execute("UPDATE jobs SET progress=? WHERE id=? AND state='running'",

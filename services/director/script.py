@@ -9,6 +9,8 @@ from .performance import STAGE
 
 class Annotation(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+    voice_type: Literal["male", "female"] | None = None
+    hindi_hi: list[int] = Field(default_factory=list, max_length=100)
     speaker: str | None = Field(min_length=1, max_length=80)
     kind: Literal["narration", "dialogue"]
     direction: str | None = Field(min_length=1, max_length=240)

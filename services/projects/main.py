@@ -11,7 +11,7 @@ from services.sessions import Vault
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from services.policy import LANGUAGES, EMOTIONS, VOICES, SOUNDS
-from services.director.performance import delivery, language, speech
+from services.director.performance import delivery, language, speech, particles
 
 vault = Vault("CREATE TABLE projects(id TEXT PRIMARY KEY,title TEXT,doc TEXT)")
 store = vault.transaction
@@ -50,6 +50,9 @@ class Character(Model):
 
 
 class Block(Model):
+    voice_type: Literal["male", "female"] | None = None
+    hindi_hi: list[int] = Field(default_factory=list, max_length=100)
+
     text: str
     kind: Kind
     direction: str | None = Field(max_length=500)
@@ -143,13 +146,18 @@ def get(key: Identifier):
         return load(db, key)
 
 
-def cast(name, language, roster, bilingual=False):
+# Only identities explicitly labelled by the provider in the voice catalogue.
+VOICE_TYPES = {"male": "shubh", "female": "ishita"}
+
+
+def cast(name, language, roster, bilingual=False, voice_type=None):
     used = {c.voice for c in roster}
     bases = {voice.split("_")[0] for voice in used}
     style = "narration" if name == "Narrator" else "conversation"
     def cost(v):
-        return (v in used, v.split("_")[0] in bases, bilingual and "_enhi_" not in v,
-                f"_{language[:2]}_" not in v, style not in v)
+        identity = VOICE_TYPES.get(voice_type)
+        return (bool(identity and v.split("_")[0] != identity), v in used, v.split("_")[0] in bases, bilingual and "_enhi_" not in v,
+                f"_{language[:2]}_" not in v, style not in v, "companion" not in v if identity else False)
     colors = ["#efb365", "#81cec1", "#e7a4b3", "#acb7ff", "#a9d58b"]
     return Character(name=name, language=language, voice=min(VOICES, key=cost),
                      color=colors[len(roster) % len(colors)])
@@ -172,15 +180,18 @@ def create(data: Analysis):
                 prior[line.text.strip()].append(line)
         lines, prepared = [], []
         languages = defaultdict(set)
+        preferences = defaultdict(set)
         for block in data.blocks:
             if not block.text.strip():
                 raise HTTPException(422, "Empty script block.")
             original, cues = speech(block.text, block.speaker)
-            spoken = block.pronunciation or original
+            spoken = particles(block.pronunciation or original, block.hindi_hi)
             lang = block.language_hint if block.language_hint in LANGUAGES else language(spoken)
             name = (block.speaker or "").strip()
             if data.automatic and not name:
                 name = "Narrator"
+            if block.voice_type and name != "Narrator":
+                preferences[name.casefold()].add(block.voice_type)
             languages[name.casefold()].add(lang)
             if lang == "hi-IN" and re.search("[a-zA-Z]", spoken):
                 languages[name.casefold()].add("en-IN")
@@ -190,7 +201,9 @@ def create(data: Analysis):
             if name and not member:
                 if len(roster) >= 500:
                     raise HTTPException(422, "Use at most 500 characters.")
-                member = cast(name, lang, roster, {"hi-IN", "en-IN"} <= languages[name.casefold()])
+                choices = preferences[name.casefold()]
+                member = cast(name, lang, roster, {"hi-IN", "en-IN"} <= languages[name.casefold()],
+                              next(iter(choices)) if len(choices) == 1 else None)
                 roster.append(member)
                 names[name.casefold()] = member
             previous = prior[block.text.strip()]

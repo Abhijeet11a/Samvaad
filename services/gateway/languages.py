@@ -4,7 +4,7 @@ import re
 
 from fastapi import HTTPException
 
-from services.director.performance import hindi_spans, speech
+from services.director.performance import hindi_spans, speech, particles
 from services.gateway import tools
 from services.policy import remaining_requests
 
@@ -33,6 +33,7 @@ async def enrich(body, request):
                 text, _ = speech(block["text"], block["speaker"])
                 # Devanagari is shared by Marathi and Hindi. Roman script can
                 # interleave English, Hindi and fillers in a single sentence.
+                text = particles(text, block.get("hindi_hi", ()))
                 spans = hindi_spans(text)
                 if not spans and not re.search(r"[\u0900-\u097f]", text):
                     continue
@@ -68,6 +69,7 @@ async def enrich(body, request):
                         raise ValueError
                     normalized = normalized[:start] + value + normalized[end:]
                 if normalized != text and len(normalized) <= 10000:
+                    block.pop("hindi_hi", None)
                     block["pronunciation"] = normalized
     except (HTTPException, TimeoutError):
         body["language_fallback"] = True
