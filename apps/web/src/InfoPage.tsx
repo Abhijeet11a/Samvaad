@@ -84,7 +84,7 @@ export function InfoPage({path,navigate,onDelete}:{path:string,navigate:(path:st
     navigate(e.currentTarget.pathname)
   }
   return <div className="welcome guidebook">
-    <div className="mast"><div className="wordmark"><AudioLines/>Samvaad <span lang="hi">संवाद</span></div>
+    <div className="mast"><a href="/" className="wordmark home-link" onClick={route}><AudioLines/>Samvaad <span lang="hi">संवाद</span></a>
       <a href="/" onClick={route}><ArrowLeft/>Composer</a></div>
     <main>
       <nav aria-label="Studio guide">{pages.map(item=><a key={item.path} href={item.path} onClick={route}

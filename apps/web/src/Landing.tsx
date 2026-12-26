@@ -9,7 +9,7 @@ import {toggleTheme, useLandingMotion} from "./landingMotion"
 import "./landing.css"
 
 type Props = {
-  phase:string, text:string, onText:(text:string)=>void, onSubmit:()=>void, busy:boolean, error:string,
+  create:boolean, setCreate:(value:boolean)=>void, home:()=>void, phase:string, text:string, onText:(text:string)=>void, onSubmit:()=>void, busy:boolean, error:string,
   theme:"light"|"dark", onTheme:()=>void, tools:ReactNode, onDelete:()=>void, onCancel:()=>void,
   live:boolean, refresh:()=>void, languages:string[], onSample:(text:string)=>void,
   navigate:(path:string)=>void, format:"wav"|"mp3", onFormat:(format:"wav"|"mp3")=>void, onEdit:()=>void
@@ -29,12 +29,12 @@ const columns = {Product:["How it works","Features","FAQ","Live demo","Pricing"]
 const languageNames = new Intl.DisplayNames(["en"],{type:"language"})
 const display = (code:string)=>code==="od-IN" ? "Odia" : languageNames.of(code.split("-")[0])
 const brief = {idea:"",genre:"",language:"en-IN",cast:"",direction:""}
-function Wordmark(){
-  return <div className="wordmark"><AudioLines/>Samvaad <span lang="hi">संवाद</span></div>
+function Wordmark({home}:{home:()=>void}){
+  return <a href="/" className="wordmark home-link" onClick={e=>{e.preventDefault();home()}}><AudioLines/>Samvaad <span lang="hi">संवाद</span></a>
 }
 
 export function Landing(p:Props) {
-  const [create,setCreate] = useState(false)
+  const {create,setCreate} = p
   const [form,setForm] = useState(brief)
   const [info,setInfo] = useState("")
   const [writing,setWriting] = useState(false)
@@ -85,7 +85,7 @@ export function Landing(p:Props) {
   }}>{name}</a>
   return <div className="welcome" ref={root}>
     <div className="opening">
-      <div className="mast"><Wordmark/><div>
+      <div className="mast"><Wordmark home={p.home}/><div>
         <button onClick={()=>setInfo("Languages")}><Languages/>{p.languages.length || 11} languages</button>
         <button aria-label={"Switch to "+(p.theme==="light"?"dark":"light")+" mode"} onClick={e=>toggleTheme(e,p.onTheme)}>{p.theme==="light"?<Moon/>:<Sun/>}</button>
       </div></div>
@@ -144,7 +144,7 @@ export function Landing(p:Props) {
       </div>
     </div>
     <div className="foot" role="contentinfo">
-      <div className="columns"><div><Wordmark/><p>Every character deserves a voice.</p></div>
+      <div className="columns"><div><Wordmark home={p.home}/><p>Every character deserves a voice.</p></div>
         {Object.entries(columns).map(([title,items])=><div key={title}><h2>{title}</h2>
           {items.map(name=>name==="Live demo"?<span key={name}>Live demo · Coming soon</span>:
             name==="Contact" || name==="GitHub"?<a key={name} href={repo+(name==="Contact"?"/issues":"")} target="_blank" rel="noreferrer">{name}<ArrowUpRight/></a>:link(name))}</div>)}

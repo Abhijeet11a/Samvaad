@@ -15,7 +15,6 @@ import { ScriptTools, type Tool } from "./ScriptTools"
 import { toggleTheme } from "./landingMotion"
 import { Landing } from "./Landing"
 import { apiFetch, discardSession, markDirty } from "./session"
-import { version } from "./version"
 
 type Status = { sarvam:boolean }
 type Side = "cast" | "direction"
@@ -45,6 +44,7 @@ function Studio() {
   const [text,setText] = useState("")
   const [editing,setEditing] = useState(false)
   const [index,setIndex] = useState(0)
+  const [create,setCreate] = useState(false)
   const [format,setFormat] = useState<"wav"|"mp3">("mp3")
   const [path,setPath] = useState(()=>["/sample","/result","/studio"].includes(location.pathname) ? "/" : location.pathname)
   const [notice,setNotice] = useState("")
@@ -60,6 +60,20 @@ function Studio() {
     if(location.pathname!==next) history.pushState(null,"",next)
     setPath(next)
     window.scrollTo(0,0)
+  }
+  async function home() {
+    if (saving || loading) return
+    if (dirty) {
+      if (!title.trim()) { setError("Enter a project title before leaving."); return }
+      if (!window.confirm("Save your changes and return to the composer?") || !await save()) return
+    }
+    if (editing && text!==project?.text && !window.confirm("Continue editing this script in the composer?")) return
+    if (production.working && !window.confirm("Cancel the remaining recordings and return to the composer?")) return
+    if (path==="/studio" && production.working) await production.cancelAll()
+    setEditing(false)
+    setCreate(false)
+    navigate("/")
+    void refresh()
   }
   const [status,setStatus] = useState<Status>()
   const [busy,setBusy] = useState(false)
@@ -304,9 +318,9 @@ function Studio() {
   const close = ()=>setDrawer(undefined)
   const guidePage = !["/","/sample","/result","/studio"].includes(path)
   return <>
-    {guidePage && <InfoPage path={path} navigate={navigate} onDelete={removeSession}/>}
+    {guidePage && <InfoPage path={path} navigate={next=>next==="/" ? void home() : navigate(next)} onDelete={removeSession}/>}
     {project && path==="/result" ? <main className="result-page"><section className="result-card">
-      <small>Samvaad · {project.lines.length} lines</small>
+      <small><a className="home-link" href="/" onClick={e=>{e.preventDefault();void home()}}>Samvaad</a> · {project.lines.length} lines</small>
       <h1>{production.mixer.complete ? "Your story is ready" : production.working ? "Rendering voices…" : "Your story"}</h1>
       {notice && <p role="status">{notice}</p>}
       {!production.mixer.complete && <>
@@ -319,17 +333,17 @@ function Studio() {
       </>}
       {production.mixer.complete && <Export cache={rendered.current} initial={format} disabled={false} project={project.id} clips={production.mixer.exportClips}/>}
       <button className="outline" onClick={()=>navigate("/studio")}>Edit in studio</button>
-      <button onClick={()=>navigate("/")}>Back to composer</button>
+      <button onClick={()=>void home()}>Back to composer</button>
     </section></main>
-    : !project || path!=="/studio" ? <div hidden={guidePage} style={guidePage?{display:"none"}:{display:"contents"}}><Landing text={text} onText={value=>{setText(value);setError("")}}
+    : !project || path!=="/studio" ? <div hidden={guidePage} style={guidePage?{display:"none"}:{display:"contents"}}><Landing create={create} setCreate={setCreate} home={home} text={text} onText={value=>{setText(value);setError("")}}
       phase={phase} onSubmit={()=>analyze(true)} onEdit={()=>analyze()} busy={busy || saving} error={error} theme={theme} onTheme={()=>setLight(!light)}
       tools={tools} onDelete={removeSession} onCancel={()=>active.current?.abort()} live={live} refresh={refresh}
       format={format} onFormat={setFormat} navigate={navigate}
-      onSample={value=>{if(path!=="/sample") sample.current={before:text,after:value};setText(value);navigate("/sample")}}
+      onSample={value=>{if(path!=="/sample") sample.current={before:text,after:value};setText(value);navigate("/sample");void refresh()}}
       languages={catalog.languages}/></div>
     : <div className="workspace" ref={workspace}>
       <header>
-        <div className="brand"><img src="/mark.svg" alt=""/>Samvaad <button onClick={()=>navigate("/releases")}>{version}</button></div>
+        <a className="brand home-link" href="/" onClick={e=>{e.preventDefault();void home()}}><img src="/mark.svg" alt=""/>Samvaad</a>
         {projectsMenu}
         <div className="actions">
           <button disabled={locked} onClick={()=>replace("","Untitled script")}><FilePlus2/>New script</button>
