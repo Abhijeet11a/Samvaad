@@ -3,7 +3,7 @@ import { apiFetch } from "./session.ts"
 import { useMixer } from "./mixer"
 import { useEffect, useRef, useState } from "react"
 import { Pause, Play, Square } from "lucide-react"
-import { activeJob, api, cancelJob, preferred, submitJob, type Job, type Project } from "./script"
+import { activeJob, api, cancelJob, preferred, queueLines, submitJob, type Job, type Project } from "./script"
 
 export function useProduction(project:Project|undefined, live:boolean, dirty:boolean, select:(i:number)=>void, refresh:()=>void, saveChanges?:()=>Promise<boolean>) {
   const id = project?.id
@@ -91,20 +91,15 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
     setSubmitting(true)
     setError("")
     try {
-      let pending = running.length
-      for (const line of lines) {
-        while (batch.current && pending>=8) {
-          await new Promise(resolve=>setTimeout(resolve,750))
-          if (!batch.current) break
-          const snapshot = await api<Job[]>("jobs?project="+encodeURIComponent(project.id))
-          pending = snapshot.filter(activeJob).length
-          setJobs(snapshot)
-        }
-        if (!batch.current) break
+      await queueLines(lines,running.length,()=>batch.current,async line=>{
         const job = await submitJob(project,line,force,()=>cancelPending.current)
-        if (activeJob(job)) pending++
         setJobs(current => [job,...current.filter(j=>j.id!==job.id)])
-      }
+        return job
+      },async ()=>{
+        const snapshot = await api<Job[]>("jobs?project="+encodeURIComponent(project.id))
+        if (batch.current) setJobs(snapshot)
+        return snapshot
+      })
     } catch (e) { setError((e as Error).message) }
     finally {
       batch.current = false
@@ -180,7 +175,10 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
     if (!intent || preparing || submitting || !loaded || running.length) return
     if (error) { setIntent(undefined); return }
     if (intent==="result" || intent==="story") {
-      if (ready.length!==tracks.length) setError("Some lines are unfinished. Retry those lines or check the cast in Studio.")
+      if (ready.length!==tracks.length) {
+        const failed = missing.find(t=>t.history[0]?.state==="failed")
+        setError(failed?.history[0].error || "Some lines are unfinished. Retry those lines or check the cast in Studio.")
+      }
       else if (mixer.error) setError(mixer.error)
       else if (!mixer.complete) return
       else if (intent==="story") mixer.toggle()

@@ -44,7 +44,7 @@ def test_safe_provider_failures(monkeypatch):
     import httpx
     monkeypatch.setenv("SAMVAAD_SERVICE_TOKEN", "fixture")
     monkeypatch.setattr(gateway, "reserve", lambda: True)
-    for code in (402, 429, 504):
+    for code in (402, 429, 502, 504):
         async def fail(self, url, **kwargs):
             return httpx.Response(code, text="private error", request=httpx.Request("POST", url))
         monkeypatch.setattr(httpx.AsyncClient, "post", fail)
@@ -82,10 +82,27 @@ def test_invalid_take_attachment(monkeypatch):
 def test_lifetime_cap_increase_preserves_previous_attempts(tmp_path, monkeypatch):
     monkeypatch.setattr(policy, "PRIVATE", tmp_path)
     monkeypatch.setenv("SARVAM_API_KEY", "fixture")
-    for value in ("", "-1", "0", "00", "01", "101", "unlimited", "9" * 5000):
+    for value in ("", "-1", "0", "00", "01", "151", "unlimited", "9" * 5000):
         monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", value)
         assert not policy.reserve()
     monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "1")
     assert policy.reserve() and not policy.reserve()
     monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "80")
     assert policy.remaining_requests() == 79
+    monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "150")
+    assert policy.remaining_requests() == 149
+
+
+def test_bad_speech_has_actionable_line_number(monkeypatch):
+    from services.gateway import production
+    from uuid import uuid4
+
+    async def project(key):
+        return dict(revision=1, characters=[dict(id="m", voice="fixture", language="en-IN")],
+                    lines=[dict(id="first"), dict(id="second", character="m", spoken="[unknown] Hello")])
+
+    monkeypatch.setattr(production, "get_project", project)
+    body = dict(project=str(uuid4()), revision=1, line="second", intent=str(uuid4()), force=False)
+    response = client.post("/api/jobs", headers=origin, json=body)
+    assert response.status_code == 422
+    assert "Line 2" in response.json()["detail"] and "unknown" not in response.text

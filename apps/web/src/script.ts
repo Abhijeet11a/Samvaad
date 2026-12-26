@@ -83,13 +83,18 @@ export async function submitJob(project:Project,line:string,force:boolean,cancel
   return cancelled() && activeJob(job) ? cancelJob(job) : job
 }
 
+export class StudioError extends Error {
+  readonly status:number
+  constructor(message:string, status:number) { super(message); this.status=status }
+}
+
 export async function api<T>(path:string, data?:unknown, signal?:AbortSignal):Promise<T> {
   const response = await apiFetch("/api/" + path, {
     signal:signal ? AbortSignal.any([signal,AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
     ...(data === undefined ? {} : {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)})
   })
   const result = await response.json().catch(() => null)
-  if (!response.ok || !result) throw Error(typeof result?.detail === "string" ? result.detail : "Studio unavailable. Try again.")
+  if (!response.ok || !result) throw new StudioError(typeof result?.detail === "string" ? result.detail : "Studio unavailable. Try again.",response.status)
   return result
 }
 
@@ -103,4 +108,45 @@ export function speechRange(lines:Line[], index:number) {
   const local = spoken ? text.lastIndexOf(spoken) : -1
   return local < 0 ? [offset,offset+text.trimEnd().length] :
     [offset+local,offset+local+spoken.length]
+}
+
+// Keep room below the per-session queue ceiling. Retry only explicit
+// rejections before admission, never an ambiguous timeout or failed take.
+export async function queueLines(lines:string[], pending:number, active:()=>boolean,
+  submit:(line:string)=>Promise<Job>, snapshot:()=>Promise<Job[]>,
+  wait=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms))) {
+  const accepted = new Set<string>()
+  let invalid = ""
+  for (const line of lines) {
+    let retries = 0
+    while (active()) {
+      if (pending>=8 || retries) {
+        await wait(retries ? 750*retries : 750)
+        if (!active()) return
+        const jobs = await snapshot()
+        const failed = jobs.find(j=>accepted.has(j.id) && j.state==="failed")
+        if (failed) throw Error(failed.error || "A recording failed. Retry unfinished lines.")
+        pending = jobs.filter(activeJob).length
+        if (pending>=8 || !active()) continue
+      }
+      try {
+        const job = await submit(line)
+        accepted.add(job.id)
+        if (activeJob(job)) pending++
+        break
+      } catch (error) {
+        if (error instanceof StudioError && error.status===429 && error.message==="Voice queue is full." && retries<3) {
+          retries++
+          continue
+        }
+        if (error instanceof StudioError && error.status===422) {
+          invalid ||= error.message
+          break
+        }
+        throw error
+      }
+    }
+    if (!active()) return
+  }
+  if (invalid) throw Error(invalid)
 }

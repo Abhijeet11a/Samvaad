@@ -11,7 +11,7 @@ SOUNDS = ('none', 'LAUGH', 'CRY', 'SIGH', 'COUGH')
 
 # Lifetime ceiling for this local preview. A missing or malformed opt-in
 # disables external processing. Raising the cap never clears past attempts.
-MAX_LIVE_REQUESTS = 100
+MAX_LIVE_REQUESTS = 150
 
 
 def _limit():

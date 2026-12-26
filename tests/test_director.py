@@ -139,3 +139,15 @@ def test_adjacent_cues():
 
 def test_partial_name(provider):
     assert analyze_live("Aanyabelle: Hi").json()["blocks"][0]["speaker"] is None
+
+
+def test_length_stop_never_uses_partial_content_or_retries(provider, monkeypatch):
+    async def incomplete(self, request, **kwargs):
+        provider.append(request)
+        return httpx.Response(200, request=request, json={"choices": [
+            {"message": {"content": None}, "finish_reason": "length"}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", incomplete)
+    result = analyze_live("Mira: Almost there.")
+    assert result.status_code == 502
+    assert "incomplete" in result.json()["detail"] and len(provider) == 1

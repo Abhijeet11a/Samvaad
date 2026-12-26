@@ -3,7 +3,13 @@ import re
 
 from services.policy import EMOTIONS
 
-STAGE = re.compile(r"\[(softly|angrily|whispering|laughs?|pause|sighs?|sadly|happily|shouting|crying|coughs?)\]", re.I)
+# Only recognized stage directions become notes. Quoted literals are handled first.
+STAGE = re.compile(
+    r"\[\s*(softly|angrily|whispering|laughs?|pause|sighs?|sadly|happily|shouting|crying|coughs?|"
+    r"calmly|nervously|amused|firmly|shocked|thoughtfully|frustrated|hurt|reassuringly|chuckles?|"
+    r"proudly|professional|kindly|surprised|cheerfully|excitedly|playfully|quietly|confidently|"
+    r"warmly|gently|seriously|anxiously|hesitantly|slowly|quickly|worried|excited|angry|sad|happy)\s*\]", re.I)
+
 TOKEN = re.compile(r'''“[^”]*”|"[^"]*"|‘[^’]*’|(?<!\w)'[^']*'|''' + STAGE.pattern, re.I)
 SCRIPT = re.compile(r"[\u0900-\u0d7f]")
 SCRIPTS = ("hi", "bn", "pa", "gu", "od", "ta", "te", "kn", "ml")
@@ -68,8 +74,11 @@ def speech(text, speaker):
 
 def delivery(spoken, cues, direction, previous):
     explicit = {"angrily": "angry", "whispering": "whisper", "sadly": "sad",
-                "happily": "happy", "shouting": "shout", "crying": "sad"}
-    sounds = {"laugh": "LAUGH", "laughs": "LAUGH", "crying": "CRY",
+                "happily": "happy", "shouting": "shout", "crying": "sad",
+                "hurt": "sad", "frustrated": "angry", "cheerfully": "happy",
+                "excitedly": "happy", "amused": "happy", "playfully": "happy",
+                "excited": "happy", "angry": "angry", "sad": "sad", "happy": "happy"}
+    sounds = {"chuckle": "LAUGH", "chuckles": "LAUGH", "laugh": "LAUGH", "laughs": "LAUGH", "crying": "CRY",
               "sigh": "SIGH", "sighs": "SIGH", "cough": "COUGH", "coughs": "COUGH"}
     sound = next((sounds[c] for c in cues if c in sounds), "none")
     suggestion = (direction or "").partition(":")[0].strip().lower()
@@ -88,7 +97,8 @@ def delivery(spoken, cues, direction, previous):
             emotion = "confused"
         else:
             emotion = "neutral"
-    soft = "softly" in cues or "whispering" in cues
+    soft = any(c in {"softly", "whispering", "gently", "quietly"} for c in cues)
+    measured = any(c in {"calmly", "thoughtfully", "hesitantly", "slowly", "reassuringly"} for c in cues)
     response = previous and previous.spoken.rstrip('”" ').endswith("?")
     phrasing = ("Leave room for the hesitation" if hesitation else
                 "Answer the preceding question" if response else
@@ -98,5 +108,5 @@ def delivery(spoken, cues, direction, previous):
         note = (", ".join(cues).capitalize() + ". " + note)[:500]
     return dict(emotion=emotion, sound=sound, direction=note,
                 loudness=.82 if soft else 1,
-                pace=.92 if soft or hesitation or emotion == "sad" else
-                     1.06 if emotion in ("angry", "shout") else 1)
+                pace=.92 if soft or measured or hesitation or emotion == "sad" else
+                     1.06 if emotion in ("angry", "shout") or "quickly" in cues else 1)

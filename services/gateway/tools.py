@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from services.gateway import production
 from services.sessions import current
 from services.gateway.allowance import reserve
+from services.director.script import labelled_speaker, STAGE
 from services.policy import LANGUAGES, remaining_requests
 
 router = APIRouter(prefix="/api")
@@ -132,6 +133,24 @@ async def verify(data: Verification):
         return await asyncio.to_thread(compare, take["text"], result)
 
 
+def reflow_document(text: str) -> str:
+    """Unwrap PDF print lines in labelled dialogue, never generic text imports."""
+    rows = text.splitlines()
+    if sum(bool(labelled_speaker(row)) for row in rows) < 2:
+        return text
+    output = []
+    dialogue = False
+    for row in rows:
+        line = row.strip()
+        if not line or labelled_speaker(line) or STAGE.fullmatch(line):
+            dialogue = bool(labelled_speaker(line))
+        elif dialogue:
+            output[-1] += " " + line
+            continue
+        output.append(line)
+    return "\n".join(output)
+
+
 @router.post("/document")
 async def document(request: Request):
     pdf = await request.body()
@@ -163,4 +182,4 @@ async def document(request: Request):
                          for block in sorted(page["blocks"], key=lambda b: b["reading_order"])).strip()
         if not text:
             raise HTTPException(422, "No script text found. Try a clearer scan.")
-        return {"text": text}
+        return {"text": reflow_document(text)}

@@ -17,6 +17,7 @@ import { Landing } from "./Landing"
 import { apiFetch, discardSession, markDirty } from "./session"
 
 type Status = { sarvam:boolean }
+class CapacityError extends Error {}
 type Side = "cast" | "direction"
 const number = (n:number) => String(n+1).padStart(2,"0")
 
@@ -214,15 +215,21 @@ function Studio() {
         const response = await apiFetch("/api/analyze",{
           method:"POST",headers:{"Content-Type":"application/json"},
           body:JSON.stringify({text,mode}),
-          signal:AbortSignal.any([controller.signal,AbortSignal.timeout(100000)])
+          signal:AbortSignal.any([controller.signal,AbortSignal.timeout(mode==="sarvam" ? 320000 : 15000)])
         })
         const result = await response.json().catch(()=>null)
-        if (!response.ok || !result) throw Error("Analysis unavailable. Please retry.")
+        if (!response.ok || !result) {
+          const message = typeof result?.detail==="string" ? result.detail : "Analysis unavailable. Please retry."
+          if (response.status===409) throw new CapacityError(message)
+          throw Error(message)
+        }
         return verifyAnalysis(result,text,mode)
       }
-      const verified = generate && live ? await direct("sarvam").catch(()=>{
+      const verified = generate && live ? await direct("sarvam").catch(reason=>{
         controller.signal.throwIfAborted()
-        setNotice("AI direction unavailable. Using local script cues.")
+        if (reason instanceof CapacityError) throw reason
+        const why = reason instanceof Error && !(reason instanceof TypeError) ? reason.message : "AI direction unavailable."
+        setNotice(why+" Using local script cues.")
         return direct("local")
       }) : await direct("local")
       if ("language_fallback" in verified) setNotice("Language assistance unavailable. Using local pronunciation cues.")

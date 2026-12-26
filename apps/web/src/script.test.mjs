@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { readScript, verifyAnalysis } from "./script.ts"
+import { readScript, verifyAnalysis, queueLines, StudioError } from "./script.ts"
 
 test("UTF-8 imports preserve mixed scripts, punctuation and blank lines", async () => {
   const text = "Aanya: नमस्ते 🌱\r\n\r\nKabir: Hello."
@@ -87,4 +87,29 @@ test("line selection follows browser textarea line ending normalization", async 
   const lines = [{text:"First.\r\n\r\n"}, {text:"M:\r\nTwo\r\nlines\r\n", spoken:"Two\r\nlines"}]
   const [start,end] = speechRange(lines,1)
   assert.equal(lines.map(l=>l.text).join("").replaceAll("\r\n","\n").slice(start,end),"Two\nlines")
+})
+
+test("long story queue bounds pending work, skips invalid lines and retries only refusals",async()=>{
+  const lines = Array.from({length:55},(_,i)=>String(i))
+  let peak=0, pending=0, refusals=0
+  const accepted=[]
+  await assert.rejects(queueLines(lines,0,()=>true,async line=>{
+    if (line==="0") throw new StudioError("Line 1 has invalid brackets.",422)
+    if (line==="2" && !refusals++) throw new StudioError("Voice queue is full.",429)
+    peak=Math.max(peak,++pending)
+    accepted.push(line)
+    return {state:"queued",id:line}
+  },async()=>{pending=0;return []},async()=>{}),/Line 1/)
+  assert.equal(peak,8)
+  assert.deepEqual(accepted,lines.slice(1))
+})
+
+test("bulk submission stops on cancellation, timeouts and persistent backpressure",async()=>{
+  for(const [error,expected] of [[new Error("timeout"),1],[new StudioError("Voice queue is full.",429),4]]) {
+    let calls=0
+    await assert.rejects(queueLines(["a","b"],0,()=>true,async()=>{calls++;throw error},async()=>[],async()=>{}))
+    assert.equal(calls,expected)
+  }
+  let active=true
+  await queueLines(["a"],8,()=>active,async()=>assert.fail(),async()=>assert.fail(),async()=>{active=false})
 })

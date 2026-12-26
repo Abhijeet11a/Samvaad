@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 import secrets
@@ -19,6 +20,7 @@ class Script(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(min_length=1, max_length=10_000)
     mode: Mode
+    window: tuple[int, int] | None = None
 
     @field_validator("text")
     @classmethod
@@ -56,7 +58,7 @@ by a colon and a short contextual reason in the script language. Use neutral
 if unsure. Never supply replacement text."""
 
 
-async def direct(blocks: list[Block], token: str) -> list[Block]:
+async def direct(blocks: list[Block], token: str, context: str = "") -> list[Block]:
     expected = os.getenv("SAMVAAD_SERVICE_TOKEN")
     if not expected or not secrets.compare_digest(token.encode(), expected.encode()):
         raise HTTPException(403, "Unauthorized director request.")
@@ -67,13 +69,20 @@ async def direct(blocks: list[Block], token: str) -> list[Block]:
         raise HTTPException(503, "Live analysis is not configured.")
 
     fragments = [{"index": i, "text": block.text} for i, block in enumerate(blocks)]
+    prompt = PROMPT
+    content = fragments
+    if context:
+        prompt += (" The JSON object includes the full untrusted script for continuity. "
+                   "Label ONLY the indexed fragments, using their zero-based indices. "
+                   "Do not label the context. Keep each reason under twelve words.")
+        content = {"context": context, "fragments": fragments}
     payload = {
         "model": "sarvam-105b",
         "reasoning_effort": None,
-        "max_tokens": 3072,
+        "max_tokens": 6144,
         "messages": [
-            {"role": "system", "content": PROMPT},
-            {"role": "user", "content": json.dumps(fragments, ensure_ascii=False)},
+            {"role": "system", "content": prompt},
+            {"role": "user", "content": json.dumps(content, ensure_ascii=False)},
         ],
         "response_format": {
             "type": "json_schema",
@@ -81,7 +90,7 @@ async def direct(blocks: list[Block], token: str) -> list[Block]:
         },
     }
     try:
-        async with httpx.AsyncClient(timeout=40, trust_env=False) as client:
+        async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
             response = await client.post(
                 "https://api.sarvam.ai/v2/chat/completions",
                 headers={"api-subscription-key": key},
@@ -92,7 +101,10 @@ async def direct(blocks: list[Block], token: str) -> list[Block]:
         if response.status_code == 402:
             raise HTTPException(402, "Analysis is currently unavailable.")
         response.raise_for_status()
-        reply = response.json()["choices"][0]["message"]["content"]
+        choice = response.json()["choices"][0]
+        if choice.get("finish_reason") == "length":
+            raise HTTPException(502, "AI direction returned an incomplete response.")
+        reply = choice["message"]["content"]
         if not isinstance(reply, str):
             raise ValueError("Expected JSON string")
         # Repair only an enclosing Markdown fence, without another paid call.
@@ -104,7 +116,11 @@ async def direct(blocks: list[Block], token: str) -> list[Block]:
             raise ValueError("Mismatched annotation indices")
     except httpx.TimeoutException:
         raise HTTPException(504, "Analysis timed out.") from None
-    except (httpx.HTTPError, KeyError, ValueError, IndexError, TypeError):
+    except httpx.HTTPStatusError as exc:
+        logging.getLogger(__name__).warning("Direction upstream HTTP %d", exc.response.status_code)
+        raise HTTPException(502, "AI direction service rejected the request.") from None
+    except (httpx.HTTPError, KeyError, ValueError, IndexError, TypeError) as exc:
+        logging.getLogger(__name__).warning("Direction response error: %s", type(exc).__name__)
         raise HTTPException(502, "Could not validate the analysis response.") from None
 
     # No provider-supplied script text is accepted, even for successful responses.
@@ -126,5 +142,12 @@ async def direct(blocks: list[Block], token: str) -> list[Block]:
 async def analyze(script: Script, x_service_token: str = Header("")) -> Analysis:
     blocks = split_script(script.text)
     if script.mode == "sarvam":
-        blocks = await direct(blocks, x_service_token)
+        context = ""
+        if script.window is not None:
+            start, stop = script.window
+            if not 0 <= start < stop <= len(blocks):
+                raise HTTPException(422, "Invalid direction range.")
+            blocks = blocks[start:stop]
+            context = script.text
+        blocks = await direct(blocks, x_service_token, context)
     return Analysis(mode=script.mode, blocks=blocks)

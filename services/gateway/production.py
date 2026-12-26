@@ -1,4 +1,5 @@
 """Gateway facade for project and voice services on the local workstation."""
+import re
 import ssl
 from uuid import UUID
 
@@ -35,7 +36,8 @@ async def call(url, payload=None):
         if result.status_code >= 400:
             message = result.json().get("detail")
             raise HTTPException(result.status_code, message if isinstance(message, str)
-                                else "Check character names, voice settings and script markup.")
+                                else "The voice service rejected these settings." if url == JOBS
+                                else "The script or character settings are invalid.")
         if url.endswith("/audio"):
             return Response(result.content, media_type="audio/wav")
         return result.json()
@@ -110,6 +112,11 @@ async def submit(intent: Intent):
     if audition:
         settings.update(text=AUDITIONS[actor["language"]], emotion="neutral", sound="none")
     else:
+        number = project["lines"].index(line) + 1
+        if not line["spoken"].strip():
+            raise HTTPException(422, f"Line {number} has no spoken words. Add dialogue in Studio.")
+        if re.search(r"[<>\[\]\x00]", line["spoken"]):
+            raise HTTPException(422, f"Line {number} contains unsupported brackets or tags. Edit it in Studio.")
         settings.update(text=line["spoken"], language=line["language"] or actor["language"])
         settings.update({k: line[k] for k in ("emotion", "sound", "pace", "pitch", "loudness")})
     return await call(JOBS, dict(intent.model_dump(mode="json", exclude={"revision"}), **settings))

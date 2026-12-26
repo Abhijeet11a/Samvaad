@@ -2,7 +2,7 @@
 import os
 import asyncio
 from services.policy import reserve, remaining_requests
-from services.director.script import labelled_speaker
+from services.director.script import labelled_speaker, split_script
 from services.gateway.production import router
 from services.gateway import assistance, tools, mix, access, writing, languages
 
@@ -44,21 +44,52 @@ async def analyze(request: Request):
             or not isinstance(data["text"], str) or not data["text"].strip()
             or len(data["text"]) > 10000):
         raise HTTPException(422, "Enter a script of up to 10,000 characters.")
-    if data["mode"] == "sarvam" and not await asyncio.to_thread(reserve):
-        raise HTTPException(403, "AI direction is unavailable. Local direction is still available.")
+    assisted = data["mode"] == "sarvam"
+    chunks = [data]
+    if assisted:
+        count = len(split_script(data["text"]))
+        if count > 16:
+            # Check the minimum speech work before spending on direction.
+            # Workers still reserve each individual segment atomically.
+            available = await asyncio.to_thread(remaining_requests) or 0
+            if available < count:
+                raise HTTPException(409, "Not enough capacity for this entire script right now. "
+                                         "Try a shorter scene or open Studio to work on individual lines.")
+            chunks = [dict(data, window=[i, min(count, i+16)]) for i in range(0, count, 16)]
+            if len(chunks) > 4 or available < count + len(chunks):
+                raise HTTPException(422, "AI direction is unavailable for this script length.")
     try:
-        async with httpx.AsyncClient(timeout=95, trust_env=False, verify=tools.production.LOCAL_CONTEXT) as client:
-            result = await client.post("http://127.0.0.1:8001/analyze", json=data,
-                headers={"X-Service-Token": os.environ["SAMVAAD_SERVICE_TOKEN"]})
-        if result.status_code in (413, 422):
-            raise HTTPException(422, "Try a shorter script with fewer blocks.")
+        body = {"mode": data["mode"], "blocks": []}
         failures = {402: "AI direction is currently unavailable.",
-                    429: "Provider rate limit reached. Wait before trying again.",
-                    504: "Analysis took too long. Try again later."}
-        if result.status_code in failures:
-            raise HTTPException(result.status_code, failures[result.status_code])
-        result.raise_for_status()
-        body = result.json()
+                    413: "The script is too large for AI direction.",
+                    422: "The script could not be directed automatically.",
+                    429: "AI direction is busy. Try again later.",
+                    502: "AI direction did not return a complete, valid plan.",
+                    504: "AI direction timed out."}
+        async with httpx.AsyncClient(timeout=75, trust_env=False, verify=tools.production.LOCAL_CONTEXT) as client:
+            for chunk in chunks:
+                if await request.is_disconnected():
+                    raise HTTPException(409, "Analysis cancelled.")
+                if assisted and not await asyncio.to_thread(reserve):
+                    raise HTTPException(403, "AI direction is unavailable.")
+                result = await client.post("http://127.0.0.1:8001/analyze", json=chunk,
+                    headers={"X-Service-Token": os.environ["SAMVAAD_SERVICE_TOKEN"]})
+                if result.status_code == 502:
+                    # Only relay known director messages, never upstream bodies.
+                    try:
+                        detail = result.json().get("detail")
+                    except (ValueError, AttributeError):
+                        detail = None
+                    if detail in ("AI direction returned an incomplete response.",
+                                  "AI direction service rejected the request."):
+                        raise HTTPException(502, detail)
+                if result.status_code in failures:
+                    raise HTTPException(result.status_code, failures[result.status_code])
+                result.raise_for_status()
+                part = result.json()
+                if part["mode"] != data["mode"]:
+                    raise ValueError
+                body["blocks"].extend(part["blocks"])
         if "".join(block["text"] for block in body["blocks"]) != data["text"]:
             raise ValueError
         if data["mode"] == "sarvam":
@@ -71,4 +102,4 @@ async def analyze(request: Request):
             await languages.enrich(body, request)
         return body
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
-        raise HTTPException(502, "Analysis failed. Your script is unchanged. Try local analysis.")
+        raise HTTPException(502, "Analysis failed. Your script is unchanged.")
