@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from services.gateway import production
+from services.sessions import current
 from services.gateway.allowance import reserve
 from services.policy import LANGUAGES, remaining_requests
 
@@ -38,6 +39,7 @@ async def provider():
 
 
 async def submit(client, path, **options):
+    current.get().check()
     client.headers["api-subscription-key"] = await reserve()
     return (await client.post(path, **options)).raise_for_status().json()
 
@@ -54,7 +56,7 @@ class Translation(BaseModel):
 
 
 @router.post("/translate")
-async def translate(data: Translation):
+async def translate(data: Translation, request: Request):
     if (data.target not in LANGUAGES or len({line.id for line in data.lines}) != len(data.lines)
             or any(line.language not in LANGUAGES or not line.text.strip() for line in data.lines)
             or sum(len(line.text) for line in data.lines) > 10000):
@@ -67,6 +69,8 @@ async def translate(data: Translation):
         for line in data.lines:
             text = line.text
             if line.language != data.target:
+                if await request.is_disconnected():
+                    raise HTTPException(409, "Translation cancelled.")
                 result = await submit(client, "/translate", json={
                     "model": "sarvam-translate:v1", "input": text,
                     "source_language_code": line.language, "target_language_code": data.target})
@@ -125,7 +129,7 @@ async def verify(data: Verification):
         result = await submit(client, "/speech-to-text", files={"file": ("take.wav", audio, "audio/wav")},
                               data={"model": "saaras:v4", "mode": "transcribe",
                                     "timestamp_granularity": "word"})
-        return compare(take["text"], result)
+        return await asyncio.to_thread(compare, take["text"], result)
 
 
 @router.post("/document")
@@ -144,6 +148,9 @@ async def document(request: Request):
             raise ValueError
         path = f"/doc-ai/v1/job/{job['job_id']}"
         while True:
+            current.get().check()
+            if await request.is_disconnected():
+                raise HTTPException(409, "Document import cancelled.")
             state = (await client.get(path + "/status")).raise_for_status().json()["status"]
             if state == "completed":
                 break

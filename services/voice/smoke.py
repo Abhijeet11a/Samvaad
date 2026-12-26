@@ -6,7 +6,9 @@ import wave
 
 from dotenv import load_dotenv
 
-from services.gateway.main import PRIVATE, SAMPLES, reserve
+from services.policy import PRIVATE, reserve
+
+SAMPLES = {"happy": "Happy", "sad": "Sad"}
 
 LINE = "I thought you would never come back."
 

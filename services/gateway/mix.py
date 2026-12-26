@@ -3,6 +3,7 @@ import asyncio
 import io
 import subprocess
 import tempfile
+import time
 import wave
 from pathlib import Path
 from typing import Literal
@@ -12,7 +13,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from imageio_ffmpeg import get_ffmpeg_exe
 from pydantic import BaseModel, ConfigDict, Field
-from starlette.background import BackgroundTask
+from services.sessions import Scope, current
 
 from services.gateway import production
 
@@ -34,27 +35,43 @@ class Mix(BaseModel):
 
 
 class Render:
-    progress = 0
-    cancelled = False
+    def __init__(self):
+        self.progress = 0
+        self.cancelled = False
+        self.waiting = None
+
+    def cancel(self):
+        self.cancelled = True
+        if self.waiting:
+            self.waiting.cancel()
 
     def check(self):
+        current.get().check()
         if self.cancelled:
             raise HTTPException(409, "Export cancelled.")
 
 
-active: dict[UUID, Render] = {}
+active: dict[tuple[Scope, UUID], Render] = {}
+slots = asyncio.Semaphore(2)
+
+
+def discard(scope):
+    for (owner, _), render in active.items():
+        if owner == scope:
+            render.cancel()
 
 
 @router.get("/{key}")
-def progress(key: UUID):
-    return {"progress": active.get(key, Render()).progress}
+async def progress(key: UUID):
+    return {"progress": active.get((current.get(), key), Render()).progress}
 
 
 @router.post("/{key}/cancel")
 async def cancel(key: UUID):
-    if key in active:
-        active[key].cancelled = True
-    return {"cancelled": key in active}
+    render = active.get((current.get(), key))
+    if render:
+        render.cancel()
+    return {"cancelled": render is not None}
 
 
 def prepare(path: Path, data: bytes, clip: Clip, i: int):
@@ -76,7 +93,7 @@ async def encode(root, mix, render):
              if job["state"] == "done" and not job["line"].startswith("audition-")}
     if any(str(c.take) not in ready for c in mix.clips):
         raise HTTPException(422, "Choose completed takes from this project.")
-    args = [get_ffmpeg_exe(), "-nostdin", "-v", "error", "-xerror", "-filter_complex_threads", "1"]
+    args = [await asyncio.to_thread(get_ffmpeg_exe), "-nostdin", "-v", "error", "-xerror", "-filter_complex_threads", "1"]
     graph = []
     seconds = size = 0
     count = len(mix.clips)
@@ -95,6 +112,11 @@ async def encode(root, mix, render):
         graph.append(filters)
         render.progress = int(75 * (i + 1) / count)
     graph.append("".join(f"[c{i}]" for i in range(count)) + f"amix=inputs={count}:normalize=0:duration=longest[out]")
+    render.check()
+    return await asyncio.to_thread(render_audio, root, mix, render, args, graph, seconds)
+
+
+def render_audio(root, mix, render, args, graph, seconds):
     (root / "filters.txt").write_text(";\n".join(graph), encoding="ascii")
     args.extend(["-filter_complex_script", "filters.txt", "-map", "[out]", "-progress", "progress.txt"])
     args.extend(["-c:a", "pcm_s16le"] if mix.format == "wav" else ["-c:a", "libmp3lame", "-b:a", "128k"])
@@ -112,7 +134,7 @@ async def encode(root, mix, render):
                         if field == "out_time_us" and value.isdigit():
                             render.progress = min(99, 75 + int(24 * int(value) / (seconds * 1_000_000)))
                             break
-                await asyncio.sleep(.1)
+                time.sleep(.1)
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -123,20 +145,57 @@ async def encode(root, mix, render):
     return target
 
 
+class Download(FileResponse):
+    def __init__(self, target, directory, key, media_type):
+        super().__init__(target, filename=target.name, media_type=media_type)
+        self.directory, self.key = directory, key
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            active.pop(self.key, None)
+            await asyncio.to_thread(self.directory.cleanup)
+
+
 @router.post("/{key}")
 async def export(key: UUID, mix: Mix):
-    if active:
-        raise HTTPException(409, "Another export is running. Wait for it to finish.")
+    owner = current.get()
+    if any(scope == owner for scope, _ in active):
+        raise HTTPException(409, "An export is already in progress in this session.")
+    if len(active) >= 8:
+        raise HTTPException(429, "Export queue full. Try again shortly.")
     directory = tempfile.TemporaryDirectory(prefix="samvaad-")
-    active[key] = render = Render()
+    job = (owner, key)
+    active[job] = render = Render()
+    deadline = time.monotonic() + 300
     try:
-        target = await asyncio.wait_for(encode(Path(directory.name), mix, render), timeout=300)
-        return FileResponse(target, filename=target.name, background=BackgroundTask(directory.cleanup),
-                            media_type="audio/wav" if mix.format == "wav" else "audio/mpeg")
+        render.waiting = asyncio.create_task(slots.acquire())
+        try:
+            await asyncio.wait_for(render.waiting, timeout=300)
+        except asyncio.CancelledError:
+            render.check()
+            raise
+        finally:
+            render.waiting = None
+        try:
+            render.check()
+            task = asyncio.create_task(encode(Path(directory.name), mix, render))
+            try:
+                target = await asyncio.wait_for(asyncio.shield(task), timeout=deadline - time.monotonic())
+            finally:
+                if not task.done():
+                    # Don't remove a directory while the encoder still owns it.
+                    render.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+        finally:
+            slots.release()
+        return Download(target, directory, job, "audio/wav" if mix.format == "wav" else "audio/mpeg")
     except BaseException as exc:
-        directory.cleanup()
+        active.pop(job, None)
+        await asyncio.to_thread(directory.cleanup)
+        if isinstance(exc, TimeoutError):
+            raise HTTPException(504, "Export timed out. Try a shorter mix.") from None
         if isinstance(exc, (OSError, RuntimeError, ValueError, EOFError, wave.Error)):
             raise HTTPException(500, "Export failed. Check FFmpeg, free space and take audio.") from None
         raise
-    finally:
-        active.pop(key, None)

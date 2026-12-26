@@ -1,0 +1,61 @@
+/* Component sources and MIT notices in docs/components.md. */
+.welcome .composer { position:relative }
+button.press {
+  --depth:3px;
+  position:relative;
+  overflow:hidden;
+  isolation:isolate;
+  background:#ffb65c;
+  color:#26190c;
+  font-weight:800;
+  border:1px solid #ffcd8d;
+  box-shadow:0 var(--depth) 0 #b16621, inset 0 1px 0 #ffffff40;
+  transition:translate .13s ease-out,box-shadow .13s ease-out,background-color .13s;
+}
+button.press:focus-visible { outline:2px solid #301b09; outline-offset:-4px }
+button.press:disabled { --depth:1px }
+@media (hover:hover) {
+  button.press:enabled:hover { --depth:4px; translate:0 -1px; background:#ffc174 }
+}
+button.press:enabled:active { --depth:0px; translate:0 3px; background:#efa74e; transition-duration:.06s }
+@media (prefers-reduced-motion:no-preference) {
+  .welcome .composer:focus-within::after {
+    content:"";
+    position:absolute;
+    pointer-events:none;
+    top:-1px;
+    left:5%;
+    width:30%;
+    height:1px;
+    background:linear-gradient(90deg,transparent,var(--amber),transparent);
+    animation:focus-beam .48s ease-out both;
+  }
+  @keyframes focus-beam {
+    from { transform:translateX(0); opacity:0 }
+    35% { opacity:1 }
+    to { transform:translateX(200%); opacity:0 }
+  }
+  button.press:is(:enabled:hover,:enabled:focus-visible)::before {
+    content:"";
+    pointer-events:none;
+    position:absolute;
+    inset:0;
+    z-index:-1;
+    background:linear-gradient(110deg,transparent 24%,#fff8d96b 50%,transparent 76%);
+    animation:press-glint .58s ease-out both;
+  }
+  @keyframes press-glint {
+    from { transform:translateX(-100%) }
+    to { transform:translateX(100%) }
+  }
+  ::view-transition-old(root), ::view-transition-new(root) {
+    animation:none;
+    mix-blend-mode:normal;
+  }
+}
+@media (prefers-reduced-motion:reduce) {
+  button.press:enabled:is(:hover,:active) { translate:none; transition:none }
+}
+@media (forced-colors:active) {
+  button.press:focus-visible { outline-color:Highlight }
+}

@@ -1,9 +1,11 @@
+import { apiFetch } from "./session.ts"
 import { useEffect, useRef, useState } from "react"
+import { useReveal } from "./motion"
 import { X } from "lucide-react"
 import { limit, type Project } from "./script"
 import "./tools.css"
 
-export type Tool = "Import script" | "Translate" | "Review direction" | "Verify take"
+export type Tool = "Import script" | "Dictate" | "Translate" | "Review direction" | "Verify take"
 type Props = {
   tool:Tool, close:()=>void, refresh:()=>void, live:boolean, remaining?:number|null,
   languages:string[], project?:Project, index:number, take?:string,
@@ -21,12 +23,13 @@ const percent = (n:number) => Math.round(n*100) + "%"
 
 async function post<T>(path:string,data:object,signal:AbortSignal):Promise<T> {
   const binary = data instanceof Blob
-  const response = await fetch("/api/" + path, {
+  const response = await apiFetch("/api/" + path, {
     method:"POST", signal:AbortSignal.any([signal,AbortSignal.timeout(180000)]),
     headers:{"Content-Type":binary ? data.type.split(";")[0] : "application/json"},
     body:binary ? data : JSON.stringify(data)
   })
   const result = await response.json().catch(()=>null)
+  signal.throwIfAborted()
   if (!response.ok || !result) throw Error(typeof result?.detail === "string" ? result.detail : "Studio unavailable. Try again.")
   return result
 }
@@ -91,7 +94,7 @@ function VoiceNote({ready,recording}:{ready:(note?:Blob)=>void,recording:(active
 
   return <>
     <p>Record up to 25 seconds locally. Listen before sending to Sarvam Dictate.</p>
-    {state==="recording" ? <button className="primary" onClick={()=>{ if (recorder.current?.state==="recording") recorder.current.stop() }}>Stop recording</button>
+    {state==="recording" ? <button className="primary press" onClick={()=>{ if (recorder.current?.state==="recording") recorder.current.stop() }}>Stop recording</button>
       : <button className="outline" disabled={state==="asking"} onClick={start}>{state==="asking" ? "Waiting for microphone…" : "Start recording"}</button>}
     {url && <audio controls aria-label="Voice note preview" src={url}/>}
     {error && <p role="alert">{error}</p>}
@@ -114,6 +117,7 @@ function Verification({result}:{result:Check}) {
 
 export function ScriptTools({tool,close,refresh,live,remaining,languages,project,index,take,local,imported,alternate}:Props) {
   const dialog = useRef<HTMLDialogElement>(null)
+  useReveal(dialog,tool)
   const request = useRef<AbortController | null>(null)
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState("")
@@ -146,7 +150,7 @@ export function ScriptTools({tool,close,refresh,live,remaining,languages,project
     setError("")
     try { await action(controller.signal) }
     catch (e) { if (!controller.signal.aborted) setError((e as Error).message) }
-    finally { setBusy(false); refresh() }
+    finally { if (request.current===controller) setBusy(false); refresh() }
   }
   function extract(path:string,blob:Blob) {
     void run(async signal=>{
@@ -158,11 +162,12 @@ export function ScriptTools({tool,close,refresh,live,remaining,languages,project
   return <dialog ref={dialog} className="script-tools" aria-labelledby="tool-heading" onCancel={e=>{e.preventDefault();close()}}>
     <div className="tool-title"><h2 id="tool-heading">{tool}</h2><button aria-label="Close" onClick={close}><X/></button></div>
     {tool==="Import script" && preview===undefined && <button className="outline" disabled={busy || recording} onClick={()=>{close();local()}}>Open TXT or MD locally</button>}
-    {!draft && preview===undefined && !check && !review && <p>{!live ? "Sarvam tools offline. Check local configuration." :
+    {!draft && preview===undefined && !check && !review && <p>{!live ? "Sarvam tools are currently unavailable." :
       "Sending to Sarvam uses credits · " + count + (count===1 ? " request" : " requests") + (remaining!=null ? " · " + remaining + " left locally" : "")}</p>}
     <fieldset disabled={busy}>
-      {tool==="Import script" && (preview===undefined ? <>
-        <label>Document AI · PDF up to 4 MB · billed by page
+      {(tool==="Import script" || tool==="Dictate") && (preview===undefined ? <>
+        {tool==="Import script" ? <>
+        <label>Document AI · PDF or scanned PDF up to 4 MB · billed by page
           <input type="file" accept=".pdf,application/pdf" onChange={e=>{
             const selected = e.target.files?.[0]
             setPdf(undefined)
@@ -173,23 +178,25 @@ export function ScriptTools({tool,close,refresh,live,remaining,languages,project
             setPdf(selected)
           }}/>
         </label>
-        <button className="primary" disabled={disabled || !pdf || recording} onClick={()=>pdf && extract("document",pdf.slice(0,pdf.size,"application/pdf"))}>Extract PDF text</button>
+        <button className="primary press" disabled={disabled || !pdf || recording} onClick={()=>pdf && extract("document",pdf.slice(0,pdf.size,"application/pdf"))}>Extract PDF text</button>
+        </> : <>
         <VoiceNote ready={setNote} recording={setRecording}/>
-        {note && <button className="primary" disabled={disabled || recording} onClick={()=>extract("dictate",note)}>Transcribe voice note</button>}
+        {note && <button className="primary press" disabled={disabled || recording} onClick={()=>extract("dictate",note)}>Transcribe voice note</button>}
+        </>}
       </> : <>
         <label>Edit extracted script<textarea rows={9} value={preview} onChange={e=>setPreview(e.target.value)}/></label>
         <p>{length.toLocaleString()} / 10,000 characters</p>
-        <button className="primary" disabled={!preview.trim() || length>limit} onClick={()=>{ if (imported(preview,"Imported script")) close() }}>Open as new script</button>
+        <button className="primary press" disabled={!preview.trim() || length>limit} onClick={()=>{ if (imported(preview,"Imported script")) close() }}>Open as new script</button>
       </>)}
       {project && line && <>
         {tool!=="Import script" && !whole && <p className="quote">{line.spoken}</p>}
         {tool==="Verify take" && (check ? <Verification result={check}/> :
-          <button className="primary" disabled={disabled || !take} onClick={()=>run(async signal=>setCheck(await post<Check>("verify",{project:project.id,take},signal)))}>Transcribe selected take with Saaras</button>)}
+          <button className="primary press" disabled={disabled || !take} onClick={()=>run(async signal=>setCheck(await post<Check>("verify",{project:project.id,take},signal)))}>Transcribe selected take with Saaras</button>)}
         {tool==="Review direction" && !review && <p>Includes neighboring lines, speaker, emotion and delivery note for context.</p>}
         {tool==="Review direction" && (review ? <>
           <p>Likelihood each choice needs review. Your direction is unchanged.</p>
           {Object.entries(review).map(([key,value])=><p key={key}>{key} · {percent(value)} {value>=0.5 && <strong> · Review manually</strong>}</p>)}
-        </> : <button className="primary" disabled={disabled} onClick={()=>run(async signal=>setReview(await post<Review>("review",{project:project.id,line:line.id},signal)))}>Check direction with Prism</button>)}
+        </> : <button className="primary press" disabled={disabled} onClick={()=>run(async signal=>setReview(await post<Review>("review",{project:project.id,line:line.id},signal)))}>Check direction with Prism</button>)}
         {tool==="Translate" && (draft ? <>
           <p>Edit the translated lines. Saving creates a separate project with the original cast.</p>
           {draft.map((item,i)=>{
@@ -198,7 +205,7 @@ export function ScriptTools({tool,close,refresh,live,remaining,languages,project
               <textarea rows={3} lang={item.language} value={item.text} onChange={e=>setDraft(draft.map((l,j)=>i===j ? {...l,text:e.target.value} : l))}/>
             </label>
           })}
-          <button className="primary" disabled={!draft.length || draft.some(l=>!l.text.trim())} onClick={()=>run(async signal=>{
+          <button className="primary press" disabled={!draft.length || draft.some(l=>!l.text.trim())} onClick={()=>run(async signal=>{
             const value = await post<Project>("alternate",{project:project.id,revision:project.revision,lines:draft},signal)
             alternate(value)
             close()
@@ -209,14 +216,16 @@ export function ScriptTools({tool,close,refresh,live,remaining,languages,project
           <p>One request per line changing language. The original stays intact.</p>
           {source.some(l=>!l.language) && <p>Assign a source language to each line first.</p>}
           {source.some(l=>Array.from(l.text).length>2000) && <p>Shorten each line to 2,000 characters first.</p>}
-          <button className="primary" disabled={disabled || !count || !target || source.some(l=>!l.language || Array.from(l.text).length>2000)} onClick={()=>run(async signal=>{
+          <button className="primary press" disabled={disabled || !count || !target || source.some(l=>!l.language || Array.from(l.text).length>2000)} onClick={()=>run(async signal=>{
             const result = await post<{lines:Translation[]}>("translate",{lines:source,target},signal)
             setDraft(result.lines)
           })}>Preview translation</button>
         </>)}
       </>}
     </fieldset>
-    {busy && <p role="status">Working… Closing stops waiting. Sent requests may still use credits.</p>}
+    {busy && <div role="status"><div className="skeleton"/>
+      <p>Working… Sent requests may still use credits.</p>
+      <button className="outline" onClick={()=>{request.current?.abort();setBusy(false)}}>Cancel request</button></div>}
     {error && <p role="alert">{error}</p>}
   </dialog>
 }

@@ -1,3 +1,4 @@
+from services.sessions import Scope, current
 import base64
 from io import BytesIO
 import sys
@@ -29,16 +30,17 @@ def sample():
 
 
 @pytest.fixture
-def studio(tmp_path, monkeypatch):
-    monkeypatch.setattr(worker, "PRIVATE", tmp_path)
+def studio(monkeypatch):
     monkeypatch.setenv("SAMVAAD_SERVICE_TOKEN", "fixture")
     monkeypatch.setenv("SARVAM_API_KEY", "fixture")
     monkeypatch.setenv("SARVAM_TTS_MODEL", "fixture")
     calls = []
     monkeypatch.setattr(worker, "reserve", lambda: calls.append("reserve") or True)
     monkeypatch.setattr(worker, "convert", lambda job, text: calls.append(text) or sample())
-    with TestClient(worker.app, headers={"x-service-token": "fixture"}) as client:
+    scope = Scope(uuid4(), time.monotonic() + 60)
+    with TestClient(worker.app, headers=scope.headers()) as client:
         yield client, calls
+        assert client.post("/discard").status_code == 200
 
 
 def submit(client, **changes):
@@ -128,16 +130,22 @@ def test_bad_audio_never_published(studio, monkeypatch):
     assert calls == ["reserve"]
 
 
-def test_recovery_does_not_replay_interrupted_audio(tmp_path, monkeypatch):
-    monkeypatch.setattr(worker, "PRIVATE", tmp_path)
-    worker.initialize()
-    first = worker.submit(worker.Take(**payload()))
-    second = worker.submit(worker.Take(**payload(line="two")))
-    with worker.database(write=True) as db:
-        db.execute("UPDATE jobs SET state='running' WHERE id=?", (first["id"],))
-    worker.initialize()
-    assert worker.get_job(first["id"])["state"] == "failed"
-    assert worker.get_job(second["id"])["state"] == "queued"
+def test_fair_queue_and_discard_without_replay():
+    a, b = [Scope(uuid4(), time.monotonic() + 60) for _ in range(2)]
+    marker = current.set(a)
+    try:
+        first = worker.submit(worker.Take(**payload()))
+        worker.submit(worker.Take(**payload(line="two")))
+        current.set(b)
+        second = worker.submit(worker.Take(**payload()))
+        assert worker.claim()[1]["id"] == first["id"]
+        assert worker.claim()[1]["id"] == second["id"]
+        worker.vault.discard(a)
+        assert worker.claim() is None
+    finally:
+        current.reset(marker)
+        worker.vault.discard(a)
+        worker.vault.discard(b)
 
 
 def test_segmentation_and_audio_join(studio):
@@ -229,6 +237,7 @@ def test_export_completed_take_during_regeneration(studio, monkeypatch):
         assert started.wait(5)
         with TestClient(app, base_url="http://127.0.0.1:8000",
                         headers={"origin": "http://127.0.0.1:5173"}) as gateway:
+            gateway.headers["authorization"] = "Bearer " + gateway.post("/api/session").json()["token"]
             result = gateway.post(f"/api/exports/{uuid4()}", json=dict(
                 project=project, format="wav", clips=[dict(take=first, volume=1, start=0, fade=0)]))
             assert result.status_code == 200 and result.content.startswith(b"RIFF")

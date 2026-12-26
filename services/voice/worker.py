@@ -1,23 +1,22 @@
 """Single-process, loopback-only voice service. Run one instance per database."""
+import asyncio
 import base64
-from contextlib import asynccontextmanager, closing, contextmanager
+from contextlib import asynccontextmanager
 from io import BytesIO
 import os
-from pathlib import Path
+from time import monotonic
 import re
-import secrets
-import sqlite3
+from services.sessions import Vault, current
 from threading import Event, Thread
 from uuid import UUID, uuid4
 import wave
 
-from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from services.policy import EMOTIONS, LANGUAGES, SOUNDS, VOICES, reserve
 
-PRIVATE = Path(__file__).resolve().parents[2] / ".private"
+SESSION_AUDIO = 128 * 1024**2
 MAX_AUDIO = 512 * 1024**2
 MAX_TAKE = 32 * 1024**2
 FIELDS = "id,project,line,intent,state,text,voice,language,emotion,sound,pace,pitch,loudness,error,progress"
@@ -47,29 +46,16 @@ class Take(BaseModel):
         return self
 
 
-@contextmanager
-def database(write=False):
-    with closing(sqlite3.connect(PRIVATE / "takes.sqlite", timeout=10)) as db, db:
-        db.row_factory = sqlite3.Row
-        if write:
-            db.execute("BEGIN IMMEDIATE")
-        yield db
-
-
-def initialize():
-    PRIVATE.mkdir(exist_ok=True)
-    with database(write=True) as db:
-        db.execute("""CREATE TABLE IF NOT EXISTS jobs (
-            id TEXT PRIMARY KEY, project TEXT, line TEXT, intent TEXT, state TEXT,
-            text TEXT, voice TEXT, language TEXT, emotion TEXT, sound TEXT,
-            pace REAL, pitch REAL, loudness REAL,
-            error TEXT, progress INTEGER DEFAULT 0, audio BLOB)""")
-        db.execute("CREATE INDEX IF NOT EXISTS by_line ON jobs(project,line,state)")
-        db.execute("""CREATE TABLE IF NOT EXISTS intents (
-            intent TEXT PRIMARY KEY, id TEXT, force INTEGER)""")
-        # A crashed request may have been billed. Never replay it automatically.
-        db.execute("""UPDATE jobs SET state='failed',error='Interrupted. Check usage before retrying.'
-                      WHERE state='running'""")
+vault = Vault("""
+    CREATE TABLE jobs (
+        id TEXT PRIMARY KEY, project TEXT, line TEXT, intent TEXT, state TEXT,
+        text TEXT, voice TEXT, language TEXT, emotion TEXT, sound TEXT,
+        pace REAL, pitch REAL, loudness REAL,
+        error TEXT, progress INTEGER DEFAULT 0, audio BLOB);
+    CREATE INDEX by_line ON jobs(project,line,state);
+    CREATE TABLE intents (intent TEXT PRIMARY KEY, id TEXT, force INTEGER);
+""")
+database = vault.transaction
 
 
 def find(db, job_id):
@@ -81,7 +67,7 @@ def find(db, job_id):
 
 @asynccontextmanager
 async def lifespan(app):
-    initialize()
+    task = asyncio.create_task(vault.sweep())
     stop = Event()
     workers = [Thread(target=consume, args=(stop,), daemon=True) for _ in range(2)]
     for thread in workers:
@@ -89,6 +75,8 @@ async def lifespan(app):
     try:
         yield
     finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
         stop.set()
         for thread in workers:
             thread.join(timeout=2)
@@ -97,28 +85,22 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
-@app.middleware("http")
-async def authorize(request: Request, call_next):
-    token = os.getenv("SAMVAAD_SERVICE_TOKEN")
-    given = request.headers.get("x-service-token", "")
-    if not token or not secrets.compare_digest(given.encode(), token.encode()):
-        return JSONResponse({"detail": "Unauthorized service request."}, 403)
-    result = await call_next(request)
-    result.headers["Cache-Control"] = "no-store"
-    return result
+app.middleware("http")(vault.authorize)
 
 
 @app.post("/jobs")
 def submit(take: Take):
     intent = str(take.intent)
     fields = take.model_dump(exclude={"intent", "force"})
-    with database(write=True) as db:
+    with database() as db:
         previous = db.execute("SELECT id,force FROM intents WHERE intent=?", (intent,)).fetchone()
         if previous:
             job = find(db, previous["id"])
             if previous["force"] != take.force or any(job[k] != v for k, v in fields.items()):
                 raise HTTPException(409, "Intent already used with different settings.")
             return job
+        if db.execute("SELECT count(*) FROM intents").fetchone()[0] >= 1000:
+            raise HTTPException(429, "Session request limit reached.")
         cached = None
         if not take.force:
             cached = db.execute("""SELECT id FROM jobs WHERE project=:project AND line=:line
@@ -129,9 +111,11 @@ def submit(take: Take):
         if cached:
             job_id = cached["id"]
         else:
-            if db.execute("SELECT count(*) FROM jobs WHERE state IN ('running','queued')").fetchone()[0] >= 32:
+            pending = "SELECT count(*) FROM jobs WHERE state IN ('running','queued')"
+            if (db.execute(pending).fetchone()[0] >= 16
+                    or sum(c.execute(pending).fetchone()[0] for c in vault.dbs.values()) >= 32):
                 raise HTTPException(429, "Voice queue is full.")
-            if audio_size(db) >= MAX_AUDIO:
+            if full(db, 1):
                 raise HTTPException(507, "Audio storage is full.")
             job_id = str(uuid4())
             db.execute("""INSERT INTO jobs(id,project,line,intent,state,text,voice,language,
@@ -157,7 +141,7 @@ def get_job(job_id: str):
 
 @app.post("/jobs/{job_id}/cancel")
 def cancel(job_id: str):
-    with database(write=True) as db:
+    with database() as db:
         db.execute("UPDATE jobs SET state='cancelled' WHERE id=? AND state IN ('queued','running')",
                    (job_id,))
         return find(db, job_id)
@@ -174,6 +158,11 @@ def audio(job_id: str):
 
 def audio_size(db):
     return db.execute("SELECT coalesce(sum(length(audio)),0) FROM jobs").fetchone()[0]
+
+
+def full(db, extra):
+    return (audio_size(db) + extra > SESSION_AUDIO
+            or sum(audio_size(c) for c in vault.dbs.values()) + extra > MAX_AUDIO)
 
 
 class Failure(Exception):
@@ -253,7 +242,7 @@ def synthesize(job, stop):
             if output.tell() + len(frames) > MAX_TAKE:
                 raise Failure("Take too large. Split this dialogue.")
             output.write(frames)
-        with database(write=True) as db:
+        with database() as db:
             db.execute("UPDATE jobs SET progress=? WHERE id=? AND state='running'",
                        (int(99 * (index + 1) / len(parts)), job["id"]))
     result = BytesIO()
@@ -263,25 +252,48 @@ def synthesize(job, stop):
     return result.getvalue()
 
 
+def claim():
+    # Rotate served sessions to the back. Within each session, claim FIFO.
+    with vault.lock:
+        for scope, db in list(vault.dbs.items()):
+            if scope.expires <= monotonic():
+                continue
+            with db:
+                row = db.execute("SELECT id FROM jobs WHERE state='queued' ORDER BY rowid LIMIT 1").fetchone()
+                if row:
+                    db.execute("UPDATE jobs SET state='running' WHERE id=?", (row[0],))
+                    vault.dbs[scope] = vault.dbs.pop(scope)
+                    return scope, find(db, row[0])
+
+
 def consume(stop):
     while not stop.is_set():
-        with database(write=True) as db:
-            row = db.execute("SELECT id FROM jobs WHERE state='queued' ORDER BY rowid LIMIT 1").fetchone()
-            if row:
-                db.execute("UPDATE jobs SET state='running' WHERE id=?", (row[0],))
-                job = find(db, row[0])
-        if not row:
+        work = claim()
+        if not work:
             stop.wait(.2)
             continue
+        scope, job = work
+        marker = current.set(scope)
         try:
-            data = synthesize(job, stop)
-            with database(write=True) as db:
-                if audio_size(db) + len(data) > MAX_AUDIO:
-                    raise Failure("Audio storage limit exceeded.")
-                db.execute("""UPDATE jobs SET state='done',progress=100,audio=?
-                              WHERE id=? AND state='running'""", (data, job["id"]))
-        except Exception as exc:
-            message = str(exc) if isinstance(exc, Failure) else "Invalid audio or synthesis failure."
-            with database(write=True) as db:
-                db.execute("UPDATE jobs SET state='failed',error=? WHERE id=? AND state='running'",
-                           (message, job["id"]))
+            run(job, stop)
+        except HTTPException:
+            # The session expired or was deleted during synthesis.
+            pass
+        finally:
+            current.reset(marker)
+            del work, job
+
+
+def run(job, stop):
+    try:
+        data = synthesize(job, stop)
+        with database() as db:
+            if full(db, len(data)):
+                raise Failure("Audio storage limit exceeded.")
+            db.execute("""UPDATE jobs SET state='done',progress=100,audio=?
+                          WHERE id=? AND state='running'""", (data, job["id"]))
+    except Exception as exc:
+        message = str(exc) if isinstance(exc, Failure) else "Invalid audio or synthesis failure."
+        with database() as db:
+            db.execute("UPDATE jobs SET state='failed',error=? WHERE id=? AND state='running'",
+                       (message, job["id"]))

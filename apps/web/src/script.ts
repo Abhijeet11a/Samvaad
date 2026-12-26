@@ -1,3 +1,4 @@
+import { apiFetch } from "./session.ts"
 export const limit = 10000
 export type Mode = "local" | "sarvam"
 export type Block = {
@@ -82,12 +83,24 @@ export async function submitJob(project:Project,line:string,force:boolean,cancel
   return cancelled() && activeJob(job) ? cancelJob(job) : job
 }
 
-export async function api<T>(path:string, data?:unknown):Promise<T> {
-  const response = await fetch("/api/" + path, {
-    signal:AbortSignal.timeout(15000),
+export async function api<T>(path:string, data?:unknown, signal?:AbortSignal):Promise<T> {
+  const response = await apiFetch("/api/" + path, {
+    signal:signal ? AbortSignal.any([signal,AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
     ...(data === undefined ? {} : {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)})
   })
   const result = await response.json().catch(() => null)
   if (!response.ok || !result) throw Error(typeof result?.detail === "string" ? result.detail : "Studio unavailable. Try again.")
   return result
+}
+
+// Textarea selection offsets use UTF-16, including surrogate pairs.
+export function speechRange(lines:Line[], index:number) {
+  const line = lines[index]
+  const normalize = (s:string)=>s.replace(/\r\n?/g,"\n")
+  const offset = normalize(lines.slice(0,index).map(item=>item.text).join("")).length
+  const text = normalize(line.text)
+  const spoken = normalize(line.spoken)
+  const local = spoken ? text.lastIndexOf(spoken) : -1
+  return local < 0 ? [offset,offset+text.trimEnd().length] :
+    [offset+local,offset+local+spoken.length]
 }

@@ -20,7 +20,15 @@ headers = {"content-type": "application/pdf"}
 
 
 @pytest.fixture
-def provider(monkeypatch, tmp_path):
+def auth():
+    client.headers["authorization"] = "Bearer " + client.post("/api/session").json()["token"]
+    yield
+    client.post("/api/discard")
+    del client.headers["authorization"]
+
+
+@pytest.fixture
+def provider(monkeypatch, tmp_path, auth):
     monkeypatch.setattr(policy, "PRIVATE", tmp_path)
     monkeypatch.setenv("SARVAM_API_KEY", "fixture")
     monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "1")
@@ -38,6 +46,27 @@ def provider(monkeypatch, tmp_path):
 
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
     return requests, responses
+
+
+def test_writing_is_a_metered_preview(provider):
+    requests, responses = provider
+    brief = dict(idea="A train arrives", language="en-IN", cast="Mira", genre="", direction="")
+    for invalid in (dict(brief, idea=" "), dict(brief, language="xx"), dict(brief, project="other")):
+        assert client.post("/api/write", json=invalid).status_code == 422
+    assert not requests
+    responses.append({"choices": [{"message": {"content": "Mira: Just in time."}}]})
+    assert client.post("/api/write", json=brief).json() == {"text": "Mira: Just in time."}
+    assert requests[0].url.path == "/v2/chat/completions"
+    assert client.post("/api/write", json=brief).status_code == 403
+    assert len(requests) == 1
+
+
+def test_incomplete_draft_is_not_returned(provider):
+    _, responses = provider
+    responses.append({"choices": [{"message": {"content": "partial"}, "finish_reason": "length"}]})
+    result = client.post("/api/write", json=dict(idea="Rain", language="hi-IN", cast="", genre="", direction=""))
+    assert result.status_code == 502
+    assert "partial" not in result.text
 
 
 def test_alternate_preserves_lines_and_budget(provider):
@@ -146,3 +175,14 @@ def test_dictate_distinct_endpoint_and_finished_text(provider, degraded, status)
     if not degraded:
         assert response.json() == {"text": "Hello."}
     assert provider[0][0].url.path == "/v2/dictate"
+
+
+def test_disconnect_stops_followup_requests(provider, monkeypatch):
+    requests, responses = provider
+    monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "3")
+    monkeypatch.setattr(tools.Request, "is_disconnected", AsyncMock(side_effect=[False, True, True]))
+    lines = [dict(id=str(i), language="hi-IN", text="A") for i in range(2)]
+    responses.extend([dict(translated_text="A"), dict(job_id="doc-2")])
+    assert client.post("/api/translate", json=dict(lines=lines, target="en-IN")).status_code == 409
+    assert client.post("/api/document", content=pdf, headers=headers).status_code == 409
+    assert len(requests) == 2 and policy.remaining_requests() == 1

@@ -1,3 +1,4 @@
+from services.sessions import Scope, current
 import io
 import subprocess
 import time
@@ -33,8 +34,16 @@ def studio(monkeypatch):
 
     monkeypatch.setattr(mix.production, "jobs", jobs)
     monkeypatch.setattr(mix.production, "audio", audio)
+    owner = Scope(uuid4(), time.monotonic() + 60)
+    app.state.owner = owner
     with TestClient(app) as client:
         yield client, "/api/exports/" + str(uuid4())
+
+
+@app.middleware("http")
+async def owner(request, call_next):
+    current.set(app.state.owner)
+    return await call_next(request)
 
 
 def test_render_overlap_and_gain(studio):
@@ -88,4 +97,49 @@ def test_cancel_and_release(studio, monkeypatch):
         assert client.post(url, json=payload).status_code == 409
         assert client.post(url + "/cancel").json()["cancelled"]
         assert work.result().status_code == 409
+        assert not mix.active
+
+def test_parallel_exports_scope_same_id_and_cancel_queued(studio, monkeypatch):
+    import threading
+    from services.gateway.main import app as gateway
+
+    _, url = studio
+    release = threading.Event()
+    both = threading.Barrier(3, timeout=8)
+    render_audio = mix.render_audio
+
+    def encode(*args):
+        both.wait()
+        assert release.wait(8)
+        return render_audio(*args)
+
+    monkeypatch.setattr(mix, "render_audio", encode)
+    with TestClient(gateway, base_url="http://127.0.0.1:8000",
+                    headers={"origin": "http://127.0.0.1:5173"}) as client, ThreadPoolExecutor() as pool:
+        a, b, c = [dict(authorization="Bearer " + client.post("/api/session").json()["token"])
+                   for _ in range(3)]
+        left = pool.submit(client.post, url, json=payload, headers=a)
+        right = pool.submit(client.post, url, json=dict(payload, format="mp3"), headers=b)
+        try:
+            both.wait()
+            assert client.get(url, headers=c).json()["progress"] == 0
+            assert not client.post(url + "/cancel", headers=c).json()["cancelled"]
+            assert client.get(url, headers=a).json()["progress"] == 75
+            assert client.get(url, headers=b).json()["progress"] == 75
+            queued = pool.submit(client.post, url, json=payload, headers=c)
+            for _ in range(100):
+                if client.post(url + "/cancel", headers=c).json()["cancelled"]:
+                    break
+                time.sleep(.01)
+            assert queued.result(timeout=2).status_code == 409
+            assert client.post(url + "/cancel", headers=a).json()["cancelled"]
+            assert client.get("/api/catalog", headers=c).status_code == 200
+        finally:
+            release.set()
+        assert left.result(timeout=5).status_code == 409
+        result = right.result(timeout=5)
+        assert result.status_code == 200 and result.headers["content-type"] == "audio/mpeg"
+        decoded = subprocess.run([mix.get_ffmpeg_exe(), "-v", "error", "-i", "-", "-f", "s16le", "-"],
+                                 input=result.content, capture_output=True, check=True)
+        assert len(decoded.stdout) >= 19200
         assert not mix.active

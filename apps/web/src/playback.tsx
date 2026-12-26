@@ -1,3 +1,4 @@
+import { apiFetch } from "./session.ts"
 import { useMixer } from "./mixer"
 import { useEffect, useRef, useState } from "react"
 import { Pause, Play, Square } from "lucide-react"
@@ -17,6 +18,7 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
 
   function stopSolo() {
     audio.current?.pause()
+    if (audio.current?.src) URL.revokeObjectURL(audio.current.src)
     audio.current = null
     setPlaying(undefined)
   }
@@ -26,7 +28,7 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
     setLoaded(false)
     setError("")
     stop()
-    return () => { audio.current?.pause(); batch.current = false }
+    return () => { stopSolo(); batch.current = false }
   },[id])
 
   useEffect(() => {
@@ -68,8 +70,8 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
       take ? "Ready" : !actor ? "Assign speaker" : history[0]?.state === "done" ? "Settings changed" : history[0]?.state
     return {line,actor,take,pending,history,status}
   })
-  const allowance = remaining === 0 ? "Local request limit reached. Check credits, raise SAMVAAD_LIVE_REQUESTS in .env and restart." :
-    live ? `Synthetic speech · ${remaining} local requests left` : "Live generation off. Check local configuration."
+  const allowance = remaining === 0 ? "Preview request limit reached." :
+    live ? `Synthetic speech · ${remaining} local requests left` : "Live generation is currently unavailable."
   const blocked = !loaded || submitting || dirty || !live
   const missing = tracks.filter(t => t.actor && !t.take && !t.pending)
   const ready = tracks.filter(t => t.take)
@@ -112,14 +114,15 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
     } finally { setTick(n => n + 1) }
   }
 
-  function play(take:Job) {
-    const player = audio.current ?? new Audio()
+  async function play(take:Job) {
+    const player = playing?.id === take.id && audio.current ? audio.current : new Audio()
     function failure() {
       if (audio.current !== player) return
       stop()
       setError("Unable to play this take. Check the local audio file.")
     }
     if (playing && playing.id === take.id) {
+      if (!player.src) return stop()
       if (playing.paused) void player.play().catch(failure)
       else player.pause()
       setPlaying({...playing,paused:!playing.paused})
@@ -132,8 +135,14 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
     player.onloadedmetadata = () => setPlaying(prev => prev?.id === take.id ? {...prev,duration:player.duration} : prev)
     player.onended = () => { if (audio.current === player) stop() }
     player.onerror = failure
-    player.src = "/api/jobs/" + encodeURIComponent(take.id) + "/audio"
-    void player.play().catch(e => { if (e.name !== "AbortError") failure() })
+    try {
+      const response = await apiFetch("/api/jobs/" + encodeURIComponent(take.id) + "/audio",{signal:AbortSignal.timeout(30000)})
+      if (!response.ok) throw Error()
+      const blob = await response.blob()
+      if (audio.current !== player) return
+      player.src = URL.createObjectURL(blob)
+      await player.play()
+    } catch { failure() }
   }
 
   const transport = project && <div className="transport" aria-label="Story preview">

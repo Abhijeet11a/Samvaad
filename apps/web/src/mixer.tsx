@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from "react"
+import { apiFetch } from "./session.ts"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { api, type Job, type Line, type Character } from "./script"
 import { defaults, mayClip, peaks, position, restore, type Setting } from "./mix"
+import { AudioLines, ChevronUp, Share2 } from "lucide-react"
+import { useReveal } from "./motion"
 import "./mixer.css"
 
 type Track = {line:Line, take?:Job, actor?:Character}
@@ -13,26 +16,32 @@ function Export({project,clips,disabled}:{project:string, clips:unknown[],disabl
   const [error,setError] = useState("")
   const [progress,setProgress] = useState(0)
   const [key,setKey] = useState("")
-  const [result,setResult] = useState("")
+  const [result,setResult] = useState<{url:string,file:File}>()
+  const share = useMemo(()=>result && typeof navigator.share==="function" && navigator.canShare?.({files:[result.file]}),[result])
   const current = useRef("")
-  useEffect(()=>()=>{ if(result) URL.revokeObjectURL(result) },[result])
-  useEffect(()=>()=>{ if(current.current) void api(path(current.current)+"/cancel",{}).catch(()=>{}) },[])
+  const poll = useRef(0)
+  useEffect(()=>()=>{ if(result) URL.revokeObjectURL(result.url) },[result])
+  useEffect(()=>()=>{
+    clearInterval(poll.current)
+    if (current.current) void api(path(current.current)+"/cancel",{}).catch(()=>{})
+    current.current=""
+  },[])
 
   async function render() {
     const id = crypto.randomUUID()
     current.current = id
     setKey(id)
     setProgress(0)
-    setResult("")
+    setResult(undefined)
     setError("")
-    const timer = window.setInterval(async()=>{
+    poll.current = window.setInterval(async()=>{
       try {
         const status = await api<{progress:number}>(path(id))
         if (current.current===id) setProgress(n=>Math.max(n,status.progress))
       } catch { /* The render response carries the final error. */ }
     },400)
     try {
-      const response = await fetch("/api/"+path(id),{method:"POST",headers:{"Content-Type":"application/json"},
+      const response = await apiFetch("/api/"+path(id),{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({project,format,clips}),signal:AbortSignal.timeout(330000)})
       if (!response.ok) {
         const detail = (await response.json()).detail
@@ -40,9 +49,11 @@ function Export({project,clips,disabled}:{project:string, clips:unknown[],disabl
       }
       const blob = await response.blob()
       if (!blob.size || !blob.type.startsWith("audio/")) throw Error("Export unavailable. Check local services.")
-      setResult(URL.createObjectURL(blob))
+      if (current.current!==id) return
+      const file = new File([blob],"Samvaad."+format,{type:blob.type})
+      setResult({url:URL.createObjectURL(file),file})
     } catch (e) { setError((e as Error).message) }
-    finally { clearInterval(timer); current.current=""; setKey("") }
+    finally { clearInterval(poll.current); current.current=""; setKey("") }
   }
   return <>
     {key ? <>
@@ -50,22 +61,29 @@ function Export({project,clips,disabled}:{project:string, clips:unknown[],disabl
       {progress>=75 ? "Encoding " : "Preparing "}{progress}%
       <button onClick={()=>api(path(key)+"/cancel",{}).catch(()=>setError("Unable to cancel export."))}>Cancel export</button>
     </> : <>
-      <select aria-label="Export format" value={format} onChange={e=>{setFormat(e.target.value);setResult("")}}>
+      <select aria-label="Export format" value={format} onChange={e=>{setFormat(e.target.value);setResult(undefined)}}>
         <option value="wav">WAV</option><option value="mp3">MP3</option>
       </select>
-      <button className="outline" disabled={disabled} onClick={render}>Export mix</button>
-      {result && <a href={result} download={"Samvaad."+format}>Download last export</a>}
+      <button className="primary press" disabled={disabled} onClick={render}>{error && !result ? "Retry export" : "Export mix"}</button>
+      {result && <>
+        <a href={result.url} download={result.file.name}>Download last export</a>
+        {share ? <button className="outline" onClick={async()=>{
+          try { await navigator.share({files:[result.file]}) }
+          catch (e) { if ((e as Error).name!=="AbortError") setError("Sharing unavailable. Download and attach the file instead.") }
+        }}><Share2/>Share</button> : <small>Download to attach or share.</small>}
+      </>}
     </>}
     {error && <span role="alert">{error}</span>}
   </>
 }
 
 export function useMixer(id:string|undefined, tracks:Track[], select:(i:number)=>void, stopSolo:()=>void, dirty:boolean) {
-  const storage = "samvaad.mix."+id
+  const mixes = useRef(new Map<string,Setting[]>())
+  const [expanded,setExpanded] = useState(true)
+  const waves = useRef<HTMLDivElement>(null)
   const [settings,setSettings] = useState<Setting[]>([])
   const [sounds,setSounds] = useState(new Map<string,Sound>())
   const [error,setError] = useState("")
-  const [warning,setWarning] = useState("")
   const [selected,setSelected] = useState("")
   const [cursor,setCursor] = useState(0)
   const [running,setRunning] = useState(false)
@@ -85,11 +103,11 @@ export function useMixer(id:string|undefined, tracks:Track[], select:(i:number)=
   }
 
   useEffect(()=>{
-    setWarning("")
     setSelected("")
-    try { setSettings(restore(lines,JSON.parse(localStorage.getItem(storage) || "[]"))) }
-    catch { setSettings(lines.map(defaults)); setWarning("Mix settings unavailable in this browser.") }
-  },[storage,signature])
+    setSettings(restore(lines,id ? mixes.current.get(id) : []))
+  },[id,signature])
+
+  useReveal(waves,expanded ? takes : null)
 
   useEffect(()=>{
     const controller = new AbortController()
@@ -105,7 +123,7 @@ export function useMixer(id:string|undefined, tracks:Track[], select:(i:number)=
         if (controller.signal.aborted) return
         let sound = cache.get(key)
         if (!sound) {
-          const response = await fetch("/api/jobs/"+encodeURIComponent(key)+"/audio",{signal:controller.signal})
+          const response = await apiFetch("/api/jobs/"+encodeURIComponent(key)+"/audio",{signal:controller.signal})
           if (!response.ok) throw Error()
           const buffer = await decoder.decodeAudioData(await response.arrayBuffer())
           sound = {...peaks(buffer.getChannelData(0)),buffer}
@@ -135,8 +153,7 @@ export function useMixer(id:string|undefined, tracks:Track[], select:(i:number)=
   function save(next:Setting[]) {
     stop()
     setSettings(next)
-    try { localStorage.setItem(storage,JSON.stringify(next)); setWarning("") }
-    catch { setWarning("Mix changes could not be saved in this browser.") }
+    if (id) mixes.current.set(id,next)
   }
   function move(offset:number) {
     const next = [...settings]
@@ -193,9 +210,11 @@ export function useMixer(id:string|undefined, tracks:Track[], select:(i:number)=
         onChange={e=>save(settings.map(s=>s.line===focus.line ? {...s,[field]:Number(e.target.value)} : s))}/>
     </label>
   }
-  const panel = id && focus && <div className="mix">
+  const panel = id && <>
+    <button className="timeline-toggle" aria-expanded={!!focus && expanded} disabled={!focus}
+      onClick={()=>setExpanded(!expanded)}><AudioLines/>Timeline<ChevronUp/></button>
+    {focus && <div className="mix" hidden={!expanded} ref={waves}>
     <div className="mix-bar">
-      <b>Timeline</b>
       <span>{seconds(cursor)} / {seconds(length)}</span>
       <select aria-label="Mix clip" value={focus.line} onChange={e=>{
         const line = e.target.value
@@ -238,13 +257,15 @@ export function useMixer(id:string|undefined, tracks:Track[], select:(i:number)=
     <div className="mix-bar">
       <input type="range" aria-label="Seek story" min={0} max={Math.ceil(length)} value={cursor}
         disabled={!length} onChange={e=>seek(Number(e.target.value))}/>
-      {warning && <span role="alert">{warning}</span>}
       {mayClip(clips) && <span>Overlap may clip. Lower the volume of overlapping takes.</span>}
       {error ? <span role="alert">{error} <button onClick={()=>setRetry(n=>n+1)}>Retry</button></span> :
-        clips.some(c=>!c.sound) && <span>Loading waveforms…</span>}
+        clips.some(c=>!c.sound) && <span className="skeleton" role="status">Loading waveforms…</span>}
+    </div>
+    </div>}
+    <div className="exports">
       <Export key={id} project={id} disabled={!complete || dirty}
         clips={clips.map(c=>({take:c.track.take!.id,start:c.start,volume:c.volume/100,fade:c.fade}))}/>
     </div>
-  </div>
+  </>
   return {panel,stop,running,cursor,complete,toggle:()=>running ? stop(cursor) : start(cursor>=length ? 0 : cursor)}
 }

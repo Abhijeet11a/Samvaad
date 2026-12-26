@@ -1,54 +1,36 @@
-"""Loopback-only gateway for the single-user development studio."""
+"""Loopback-only gateway for the temporary studio."""
 import os
-from pathlib import Path
+import asyncio
 from services.policy import reserve, remaining_requests
 from services.gateway.production import router
-from services.gateway import assistance, tools, mix
+from services.gateway import assistance, tools, mix, access, writing
 
 import httpx
 from fastapi import FastAPI, Request, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-PRIVATE = Path(__file__).resolve().parents[2] / ".private"
-SAMPLES = {"happy": "Happy", "sad": "Sad"}
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(lifespan=access.lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(router)
 app.include_router(assistance.router)
 app.include_router(tools.router)
 app.include_router(mix.router)
+app.include_router(access.router)
+app.include_router(writing.router)
+app.middleware("http")(access.restrict)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
 
 
-@app.middleware("http")
-async def restrict(request: Request, call_next):
-    if request.method == "POST":
-        if request.headers.get("origin") != "http://127.0.0.1:5173":
-            return JSONResponse({"detail": "Open the local studio to analyze a script."}, 403)
-        size = request.headers.get("content-length", "")
-        limit = 4_000_000 if request.url.path.startswith(("/api/projects", "/api/exports/")) or request.url.path in {
-            "/api/document", "/api/dictate", "/api/alternate", "/api/translate"} else 65000
-        if not size.isdigit() or len(size) > 7 or int(size) > limit or "transfer-encoding" in request.headers:
-            return JSONResponse({"detail": "Request too large."}, 413)
-    response = await call_next(request)
-    response.headers["Cache-Control"] = "no-store"
-    return response
+@app.exception_handler(RequestValidationError)
+async def invalid(request, exc):
+    return JSONResponse({"detail": "Check the submitted fields and limits."}, 422)
 
 
 @app.get("/api/status")
 def status():
     remaining = remaining_requests()
-    return {"sarvam": bool(remaining), "remaining": remaining, "samples": [
-        {"label": label, "url": f"/api/samples/{key}"}
-        for key, label in SAMPLES.items() if (PRIVATE / f"{key}.wav").is_file()
-    ]}
-
-
-@app.get("/api/samples/{key}")
-def sample(key: str):
-    if key not in SAMPLES or not (PRIVATE / f"{key}.wav").is_file():
-        raise HTTPException(404, "Sample unavailable.")
-    return FileResponse(PRIVATE / f"{key}.wav", media_type="audio/wav")
+    return {"sarvam": bool(remaining), "remaining": remaining, "samples": []}
 
 
 @app.post("/api/analyze")
@@ -62,10 +44,10 @@ async def analyze(request: Request):
             or not isinstance(data["text"], str) or not data["text"].strip()
             or len(data["text"]) > 10000):
         raise HTTPException(422, "Enter a script of up to 10,000 characters.")
-    if data["mode"] == "sarvam" and not reserve():
+    if data["mode"] == "sarvam" and not await asyncio.to_thread(reserve):
         raise HTTPException(403, "Live analysis disabled or budget exhausted.")
     try:
-        async with httpx.AsyncClient(timeout=95, trust_env=False) as client:
+        async with httpx.AsyncClient(timeout=95, trust_env=False, verify=tools.production.LOCAL_CONTEXT) as client:
             result = await client.post("http://127.0.0.1:8001/analyze", json=data,
                 headers={"X-Service-Token": os.environ["SAMVAAD_SERVICE_TOKEN"]})
         if result.status_code in (413, 422):

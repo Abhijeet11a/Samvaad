@@ -1,32 +1,39 @@
-"""Single-user project store. Only the gateway can call this service."""
+"""Temporary project stores accessible only through the gateway."""
+import asyncio
 from collections import defaultdict, deque
-from contextlib import closing, contextmanager
-import os
+from contextlib import asynccontextmanager
 import re
-import secrets
-import sqlite3
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException
+from services.sessions import Vault
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from services.policy import PRIVATE, LANGUAGES, EMOTIONS, VOICES, SOUNDS
+from services.policy import LANGUAGES, EMOTIONS, VOICES, SOUNDS
 
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+vault = Vault("CREATE TABLE projects(id TEXT PRIMARY KEY,title TEXT,doc TEXT)")
+store = vault.transaction
+
+
+@asynccontextmanager
+async def lifespan(app):
+    task = asyncio.create_task(vault.sweep())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 Identifier = Annotated[str, Field(pattern=r"^[a-zA-Z0-9-]{1,80}$")]
 Name = Annotated[str, Field(min_length=1, max_length=128)]
 Mode = Literal["local", "sarvam"]
 Kind = Literal["dialogue", "narration"]
 
 
-@app.middleware("http")
-async def authorize(request: Request, call_next):
-    token = os.getenv("SAMVAAD_SERVICE_TOKEN")
-    if not token or not secrets.compare_digest(request.headers.get("x-service-token","").encode(), token.encode()):
-        return JSONResponse({"detail": "Unauthorized service request."}, 403)
-    return await call_next(request)
+app.middleware("http")(vault.authorize)
 
 
 class Model(BaseModel):
@@ -55,7 +62,7 @@ class Script(Model):
 
 
 class Analysis(Script):
-    blocks: list[Block]
+    blocks: list[Block] = Field(min_length=1, max_length=500)
     id: Identifier | None = None
     revision: int | None = None
 
@@ -82,8 +89,8 @@ class Line(Model):
 class Project(Script):
     id: Identifier
     revision: int
-    characters: list[Character]
-    lines: list[Line]
+    characters: list[Character] = Field(max_length=500)
+    lines: list[Line] = Field(min_length=1, max_length=500)
 
     @model_validator(mode="after")
     def valid(self):
@@ -102,14 +109,6 @@ class Project(Script):
         return self
 
 
-@contextmanager
-def store():
-    PRIVATE.mkdir(exist_ok=True)
-    with closing(sqlite3.connect(PRIVATE / "projects.sqlite")) as db, db:
-        db.execute("CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,title TEXT,doc TEXT)")
-        yield db
-
-
 def load(db, key):
     row = db.execute("SELECT doc FROM projects WHERE id=?", (key,)).fetchone()
     if not row:
@@ -118,6 +117,8 @@ def load(db, key):
 
 
 def persist(db, project):
+    if project.revision == 0 and db.execute("SELECT count(*) FROM projects").fetchone()[0] >= 12:
+        raise HTTPException(429, "This session already has 12 projects.")
     project.revision += 1
     db.execute("INSERT OR REPLACE INTO projects VALUES (?,?,?)",
                (project.id, project.title, project.model_dump_json()))
@@ -179,6 +180,8 @@ def create(data: Analysis):
             name = (block.speaker or "").strip()
             member = names.get(name.casefold())
             if name and not member:
+                if len(roster) >= 500:
+                    raise HTTPException(422, "Use at most 500 characters.")
                 member = cast(name, lang, roster)
                 roster.append(member)
                 names[name.casefold()] = member

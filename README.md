@@ -6,13 +6,12 @@ Samvaad is a script-first voice production studio for storytellers, audiobook cr
 
 ## What works today
 
-- Paste a script or import UTF-8 TXT and Markdown files. Local parsing identifies narration and speakers, and flags ambiguous attribution for review.
+- Start with an idea, genre, cast and direction or paste an existing script. Edit a Sarvam 105B draft before using it. Import UTF-8 TXT and Markdown locally.
 - Use Sarvam 105B for contextual character analysis and performance suggestions. The original script remains the source of the spoken words.
-- Save projects with persistent character IDs, voice assignments and line settings. Add or remove characters as the cast changes.
+- Keep character IDs, voice assignments and line settings stable across edits in the current session. Add or remove characters as the cast changes.
 - Choose a language per line while keeping a character's assigned voice. Hindi and English have been tested with live speech.
 - Adjust supported emotion, vocal sound, pace, pitch and loudness controls. Audition voices and generate independent takes with Sarvam's latest TTS model.
 - Compare takes, select the preferred recording, regenerate selected lines and play the full story in order.
-
 - Preview text from a PDF or a short voice note. Edit the result before starting a new script.
 - Translate a line or the whole story into a separate project. Review speaker, intent and emotion suggestions without changing direction.
 - Check a selected take against its words, inspect reported timings and pin a preferred take before regenerating.
@@ -20,16 +19,16 @@ Samvaad is a script-first voice production studio for storytellers, audiobook cr
 
 ## Produce a story
 
-1. Open **Import or dictate** or paste a script. Analyze it and save a project. Assign a speaker and language to each line.
+1. Paste a script, choose **Import** or **Dictate**, or try the optional sample. Use a blank line between blocks and start dialogue with a speaker name and colon. **Open studio** analyzes the script locally by default and starts a temporary project.
 2. Generate the missing takes. Audition alternatives in Direction. **Pin current take** and save to keep a default reading during regeneration. Otherwise the newest compatible recording is used.
 3. Click a waveform to seek. Use **Earlier** and **Later** to arrange clips. Negative gaps overlap the preceding clip. Lower the volume if the overlap warning appears.
-4. When every block has audio, choose a format and **Export mix**. Download the result before leaving the project. The export uses the mix at the time you started it.
+4. When every block has audio, choose a format and **Export mix**. Continue editing while the snapshot renders. Download before changing projects. On browsers supporting file sharing, **Share** opens the system picker. Otherwise attach the downloaded file manually.
 
 ## Sarvam tools
 
 | Product | Studio use |
 | --- | --- |
-| Sarvam 105B | Suggest speakers and delivery from script context |
+| Sarvam 105B | Draft a script from a brief or suggest speakers and delivery from script context |
 | Sarvam’s latest TTS model | Generate expressive takes and auditions |
 | [Saaras](https://docs.sarvam.ai/api/api-guides-tutorials/speech-to-text/rest-api) | Compare a take of up to 30 seconds with its script. Confidence refers to language detection. Recognition differences need listening review. |
 | [Translate](https://docs.sarvam.ai/api/api-guides-tutorials/models/sarvam-translate) | Preview up to 2,000 characters per line, using one request per line changing language |
@@ -39,9 +38,15 @@ Samvaad is a script-first voice production studio for storytellers, audiobook cr
 
 ## How it is built
 
-The React and TypeScript studio calls a FastAPI gateway. Separate services handle project storage, script direction and voice synthesis. Projects and audio jobs persist locally. Two bounded voice workers process requests in the background with caching, cancellation and a local request allowance. A completed take stays attached to its source line, so changes to another line do not require regenerating it.
+The React and TypeScript studio calls a FastAPI gateway. Separate services handle project storage, script direction and voice synthesis. Two voice workers rotate between sessions. Web Audio handles playback and two background render slots run local FFmpeg. A completed take stays attached to its source line, so changing another line does not require regenerating it. See [component sources and licenses](docs/components.md).
 
-The timeline uses Web Audio for preview and local FFmpeg for rendering. Mix settings and theme preferences stay in this browser. Script, cast and preferred takes live in the local project store.
+## Temporary sessions
+
+Every reload or new tab starts fresh. No sign-in, cookies or saved browser preferences are required. The tab holds a random capability in memory. Project and voice services use separate in-memory SQLite databases for each session. Earlier private project databases and recordings stay untouched and inaccessible through this interface.
+
+Copy your text and download audio before leaving. **Delete session** revokes access and requests immediate cleanup. Closing a tab makes a best-effort discard request. Access expires after two hours, with cleanup checks every 30 seconds. FFmpeg uses temporary files during rendering and delivery. A forced shutdown can leave files in the system temporary directory. The local request ledger retains attempt times.
+
+AI actions send the relevant text, documents or audio to Sarvam. Its retention terms apply independently. Deletion cannot recall submitted requests or shared files. Only use material you are authorized to share.
 
 ## Quickstart
 
@@ -51,6 +56,10 @@ Run `python -m pytest`, `pnpm --dir apps/web test` and `pnpm --dir apps/web buil
 
 ## Current limits
 
-Samvaad is a local, single-user preview. The eleven documented language options are available, with live quality checks completed for Hindi and English. Export runs one job at a time, up to 500 clips, 200 MB of input and one hour of output. The mix is 24 kHz mono, with 16-bit PCM WAV or 128 kbps MP3. Long sessions need sufficient browser memory. Cancellation cannot reverse a provider request already in progress. The local counter tracks attempts. Actual cost can depend on duration, text length or page count. Only send material you are authorized to share with Sarvam.
+This free preview runs on a trusted loopback workstation. Keep it off public networks. Preview access depends on available resources. Live speech has been checked in Hindi and English among eleven language options. The local allowance counts attempts across sessions. Provider charges can depend on duration, text length or page count, including requests already sent when you cancel.
+
+- Up to 16 sessions, 12 projects per session, 10,000 characters and 500 blocks per script.
+- Up to 16 pending voice jobs and 128 MiB of take audio per session, 32 pending jobs and 512 MiB overall.
+- One export per session, eight total including queued jobs. Each mix supports up to 500 clips, 200 MB of input and one hour of output. Output is 24 kHz mono, 16-bit PCM WAV or 128 kbps MP3. Large mixes require sufficient browser memory.
 
 Built with AI-assisted development using Codex.

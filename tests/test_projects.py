@@ -1,3 +1,6 @@
+from time import monotonic
+from uuid import uuid4
+from services.sessions import Scope
 import pytest
 from fastapi.testclient import TestClient
 from services.projects import main
@@ -6,10 +9,12 @@ from services.policy import VOICES, LANGUAGES
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(main, "PRIVATE", tmp_path)
+def client(monkeypatch):
     monkeypatch.setenv("SAMVAAD_SERVICE_TOKEN", "fixture")
-    return TestClient(main.app, headers={"x-service-token": "fixture"})
+    scope = Scope(uuid4(), monotonic() + 60)
+    with TestClient(main.app, headers=scope.headers()) as client:
+        yield client
+        assert client.post("/discard").status_code == 200
 
 
 def scene(text, **extra):

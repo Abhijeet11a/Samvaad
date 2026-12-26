@@ -61,6 +61,8 @@ test("cancel all also cancels the revision-bound request still in flight", async
   let cancelled = false
   const calls = []
   t.mock.method(globalThis, "fetch", async (url,options) => {
+    if (url==="/api/session") return Response.json({token:"test-session"})
+    assert.equal(new Headers(options.headers).get("Authorization"),"Bearer test-session")
     calls.push([url, JSON.parse(options.body)])
     return Response.json({id:"job1",state:url.endsWith("/cancel") ? "cancelled" : "running"})
   })
@@ -69,4 +71,20 @@ test("cancel all also cancels the revision-bound request still in flight", async
   assert.equal((await request).state,"cancelled")
   assert.equal(calls[0][1].revision,7)
   assert.equal(calls[1][0],"/api/jobs/job1/cancel")
+})
+
+test("editing selects spoken words after the speaker and preserves blank lines", async () => {
+  const {speechRange} = await import("./script.ts")
+  const lines = [{text:"A train 🚆.\n\n"}, {text:"Meera: Meera: सुनो।\n", spoken:"Meera: सुनो।"}]
+  const [start,end] = speechRange(lines,1)
+  const script = lines.map(l=>l.text).join("")
+  assert.equal(script.slice(start,end),lines[1].spoken)
+  assert.equal(script.slice(0,start)+"Hello"+script.slice(end),"A train 🚆.\n\nMeera: Hello\n")
+})
+
+test("line selection follows browser textarea line ending normalization", async () => {
+  const {speechRange} = await import("./script.ts")
+  const lines = [{text:"First.\r\n\r\n"}, {text:"M:\r\nTwo\r\nlines\r\n", spoken:"Two\r\nlines"}]
+  const [start,end] = speechRange(lines,1)
+  assert.equal(lines.map(l=>l.text).join("").replaceAll("\r\n","\n").slice(start,end),"Two\nlines")
 })

@@ -21,3 +21,41 @@ export function useLineMotion(selection: string | number | null | undefined) {
 
   return studio
 }
+
+export function useReveal(ref:{current:HTMLElement|null}, key:unknown) {
+  useLayoutEffect(()=>{
+    const node = ref.current
+    if (!node || key==null) return
+    const motion = gsap.matchMedia()
+    motion.add("(prefers-reduced-motion: no-preference)",()=>{
+      gsap.from(node,{y:8,opacity:0,duration:.22,ease:"power2.out",clearProps:"transform,opacity"})
+    })
+    return ()=>motion.revert()
+  },[ref,key])
+}
+
+export function useWorkspaceMotion(ref:{current:HTMLElement|null}, project?:string) {
+  useLayoutEffect(()=>{
+    const root = ref.current
+    if (!root || !project) return
+    window.scrollTo(0,0)
+    root.querySelector<HTMLElement>('.line[aria-pressed="true"]')?.focus({preventScroll:true})
+    const motion = gsap.matchMedia()
+    motion.add("(prefers-reduced-motion: no-preference)",()=>{
+      const panels = root.querySelectorAll(".canvas,.cast,.direction,.transport")
+      const people = root.querySelectorAll(".person")
+      const enter = gsap.timeline({defaults:{opacity:0,y:8,ease:"power2.out",clearProps:"transform,opacity"}})
+      enter.from(panels,{duration:.32,stagger:.045})
+      if (people.length) enter.from(people,{duration:.24,stagger:{each:.03,amount:Math.min(.24,people.length*.03)}},.11)
+    })
+    return ()=>motion.revert()
+  },[ref,project])
+}
+
+export async function leaveComposer(signal:AbortSignal) {
+  const composer = document.querySelector(".welcome .intro")
+  if (!composer || !matchMedia("(prefers-reduced-motion: no-preference)").matches) return
+  const tween = gsap.to(composer,{opacity:0,y:-8,duration:.15,ease:"power2.in"})
+  await tween
+  if (signal.aborted) tween.revert()
+}

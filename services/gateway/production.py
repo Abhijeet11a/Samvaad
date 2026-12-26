@@ -1,11 +1,11 @@
 """Gateway facade for project and voice services on the local workstation."""
-import os
 import ssl
 from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
+from services.sessions import current
 from services.policy import VOICES, LANGUAGES, EMOTIONS, SOUNDS
 
 router = APIRouter(prefix="/api")
@@ -22,10 +22,14 @@ AUDITIONS = dict(zip(LANGUAGES, [
 
 
 async def call(url, payload=None):
+    if not url.endswith("/discard"):
+        scope = current.get()
+        scope.check()
+        scope.services.add(str(httpx.URL(url).copy_with(path="", query=None)))
     try:
         async with httpx.AsyncClient(trust_env=False, timeout=12, verify=LOCAL_CONTEXT) as client:
             result = await client.request("GET" if payload is None else "POST", url,
-                headers={"X-Service-Token": os.environ["SAMVAAD_SERVICE_TOKEN"]}, json=payload)
+                headers=current.get().headers(), json=payload)
         if result.status_code >= 500:
             raise HTTPException(result.status_code, "Local service or storage unavailable.")
         if result.status_code >= 400:

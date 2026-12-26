@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 from services.gateway import main as gateway
 from services import policy
@@ -7,8 +8,16 @@ payload = {"text": "A: Hi", "mode": "local"}
 origin = {"origin": "http://127.0.0.1:5173"}
 
 
-def test_boundaries(monkeypatch, tmp_path):
-    monkeypatch.setattr(gateway, "PRIVATE", tmp_path)
+@pytest.fixture(autouse=True)
+def auth():
+    result = client.post("/api/session", headers=origin)
+    client.headers["authorization"] = "Bearer " + result.json()["token"]
+    yield
+    client.post("/api/discard", headers=origin)
+    del client.headers["authorization"]
+
+
+def test_boundaries(monkeypatch):
     monkeypatch.delenv("SARVAM_API_KEY", raising=False)
     assert client.post("/api/analyze", json=payload).status_code == 403
     assert client.get("/api/status", headers={"host":"evil.example"}).status_code == 400

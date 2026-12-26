@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { Pause, Play, Plus, Trash2 } from "lucide-react"
 import { activeJob, baseVoice, castVoice, compatible, voiceLabel, type Character, type Catalog, type Project, type Line, type Job } from "./script"
 import type { Production } from "./playback"
@@ -25,7 +25,7 @@ export function AddCharacter({project,catalog,change,focus}:Props) {
     focus(character.id)
     setName("")
   }}>
-    <input type="text" value={name} maxLength={80} placeholder="Character name" aria-label="New character name" onChange={e=>setName(e.target.value)}/>
+    <input autoComplete="off" type="text" value={name} maxLength={80} placeholder="Character name" aria-label="New character name" onChange={e=>setName(e.target.value)}/>
     <button className="outline" aria-label="Add character" disabled={duplicate || !name.trim() || !voice || !catalog.languages.length}><Plus/></button>
     {!voice ? <small>Voice catalog unavailable.</small> : duplicate && <small>Already in this cast.</small>}
   </form>
@@ -34,10 +34,12 @@ export function AddCharacter({project,catalog,change,focus}:Props) {
 function Choice({title,value,options,onChange,empty,format}:{
   title:string,value:string,options:string[],onChange:(v:string)=>void,empty?:string,format?:(v:string)=>string
 }) {
+  const items = useMemo(()=>options.map(item =>
+    <option key={item} value={item}>{format ? format(item) : item}</option>),[options,format])
   return <label>{title}
     <select value={value} disabled={!options.length} onChange={e=>onChange(e.target.value)}>
       {empty && <option value="">{empty}</option>}
-      {options.map(item => <option key={item} value={item}>{format ? format(item) : item}</option>)}
+      {items}
     </select>
   </label>
 }
@@ -128,14 +130,14 @@ export function Controls({project,catalog,production:p,index,focused,change,focu
             <input type="range" min={min} max={max} step="0.05" value={line[key]} onChange={e=>update({[key]:Number(e.target.value)})}/>
           </label>)}
       </details>
-      <label>Direction note
+      <details open={!!line.direction} key={line.id}><summary>Direction note</summary><label>Performance notes
         <textarea value={line.direction ?? ""} maxLength={500} placeholder="Notes for this performance"
           onChange={e=>update({direction:e.target.value || null,selected:line.selected})}/>
       </label>
-      <small>Notes are for review. Only the controls shape the audio.</small>
-      <button className="primary" disabled={p.blocked || !actor || !!pending}
+      <small>Notes are for review. Only the controls shape the audio.</small></details>
+      <button className="primary press" disabled={p.blocked || !actor || !!pending}
         onClick={()=>p.submit([line.id],!!take)}>{pending ? "Generating…" : take ? "Regenerate take" : history[0]?.state==="failed" ? "Retry generation" : "Generate take"}</button>
-      <small>{p.blocked ? p.allowance : "Auditions and generation use Sarvam credits."}</small>
+      <small>{p.allowance} {p.blocked ? "" : "Auditions and generation use Sarvam credits."}</small>
       <Progress job={pending || history[0]} p={p}/>
       {take && !line.selected && <>
         <small>The story uses the latest matching take. Pin this one before regenerating to keep it in the mix.</small>
