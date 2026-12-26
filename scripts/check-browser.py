@@ -7,6 +7,32 @@ ROOT = Path(__file__).resolve().parents[1] / "apps/web/dist"
 ORIGIN = "https://studio.example"
 
 
+def check_actions(page, dialog, width):
+    buttons = [dialog.get_by_role("button", name=name, exact=True)
+               for name in ("Switch account", "Sign out", "Delete account")]
+    for viewport in (320, 375, 390, 470, 1366):
+        page.set_viewport_size({"width": viewport, "height": 844})
+        dialog.get_by_role("button", name="Close").focus()
+        for button in buttons:
+            page.keyboard.press("Tab")
+            expect(button).to_be_focused()
+        frame = dialog.bounding_box()
+        assert frame["x"] >= 12 and frame["x"] + frame["width"] <= viewport - 12
+        assert dialog.evaluate("d => d.scrollWidth <= d.clientWidth")
+        a, b, danger = [button.bounding_box() for button in buttons]
+        assert a["height"] == b["height"] >= 44 and danger["height"] >= 44
+        assert danger["y"] - b["y"] - b["height"] >= 24
+        if viewport <= 480:
+            assert a["width"] == b["width"] == danger["width"]
+            assert b["y"] - a["y"] - a["height"] == 12
+        else:
+            assert a["y"] == b["y"] and b["x"] - a["x"] - a["width"] == 12
+        for button in buttons:
+            expect(button).to_be_in_viewport(ratio=1)
+            assert button.evaluate("b => b.scrollWidth <= b.clientWidth && b.scrollHeight <= b.clientHeight")
+    page.set_viewport_size({"width":width, "height":844})
+
+
 def check(page, width):
     signed = False
     sent = []
@@ -86,6 +112,7 @@ def check(page, width):
     else:
         expect(dialog.locator(".allowance")).to_contain_text("3,000 of 3,000")
     expect(script).to_have_value(sample)
+    check_actions(page, dialog, width)
     page.once("dialog", lambda d: d.dismiss())
     dialog.get_by_text("Switch account").click()
     expect(script).to_have_value(sample)

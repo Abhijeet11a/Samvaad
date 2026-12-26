@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState, type FormEvent} from "react"
-import {CircleUserRound, MessageSquare, X} from "lucide-react"
+import {CircleUserRound, LogOut, MessageSquare, Trash2, UserRoundCog, X} from "lucide-react"
 import {authPaused, markDirty, accountRequest, publicStudio, readAccount, type Account} from "./session"
 import "./account.css"
 
@@ -79,10 +79,18 @@ function AccountPanel({account,reload,reason}:{account?:Account,reload:()=>Promi
     {authPaused && <p role="status">Google sign-in and switching are paused during a security review.</p>}
     {signedIn ? <>
       <p>Signed in with Google. Switching or signing out closes temporary studios in this browser. Save your work first.</p>
-      {!authPaused && <button className="outline google-login" disabled={busy} onClick={()=>end(false,true)}>Switch account</button>}
-      <div className="account-options">
-        <button className="outline" disabled={busy} onClick={()=>end(false)}>Sign out</button>
-        <button disabled={busy} onClick={()=>end(true)}>Delete account</button>
+      <div className="account-actions" role="group" aria-label="Account actions">
+        <div className="account-options">
+          {!authPaused && <button className="outline" disabled={busy} onClick={()=>end(false,true)}>
+            <UserRoundCog aria-hidden="true"/>Switch account
+          </button>}
+          <button className="outline" disabled={busy} onClick={()=>end(false)}>
+            <LogOut aria-hidden="true"/>Sign out
+          </button>
+        </div>
+        <div className="account-danger">
+          <button disabled={busy} onClick={()=>end(true)}><Trash2 aria-hidden="true"/>Delete account</button>
+        </div>
       </div>
     </> : authPaused ? null : <>
       <p>Sign in for a separate lifetime allowance of {account.accountLimit.toLocaleString()} free words. Google opens in another tab. Come back here to keep working on this script.</p>

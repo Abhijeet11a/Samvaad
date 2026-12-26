@@ -14,7 +14,23 @@
 .account-dialog small { color:var(--quiet); font-size:12px }
 .account-dialog p[role=alert] { color:var(--amber); margin:0 }
 .account-dialog .allowance strong { color:var(--amber); font-size:22px }
-.account-options { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap }
+.info.account-dialog { overflow:auto; overscroll-behavior:contain; padding:clamp(16px,5vw,28px); width:min(470px,100vw - 32px) }
+.info.account-dialog>button:first-child { margin:0 }
+.account-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+.account-options button:only-child { grid-column:1/-1 }
+.account-actions button {
+  display:flex; align-items:center; justify-content:center; gap:8px; width:100%;
+  min-height:44px; padding:10px 8px; border-radius:10px; line-height:1.4; white-space:normal
+}
+.account-actions svg { flex:none; width:17px; height:17px }
+.account-actions button:enabled:hover { background:var(--raised) }
+.account-actions button:focus-visible { outline:2px solid var(--amber); outline-offset:2px }
+.account-actions button:disabled { opacity:.55; cursor:not-allowed }
+.account-danger { border-top:1px solid var(--edge); margin-top:22px; padding-top:16px }
+.account-danger button { color:#ff9995 }
+[data-theme=light] .account-danger button { color:#a22429 }
+.account-danger button:enabled:hover { background:color-mix(in srgb,currentColor 10%,transparent) }
+@media(max-width:480px) { .account-options { grid-template-columns:1fr } }
 .google-login { display:block; padding:11px; color:var(--text); font-weight:700; text-align:center; border-radius:10px; text-decoration:none }
 .google-login:hover { background:var(--raised) }
 @media(max-width:620px) {
