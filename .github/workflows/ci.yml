@@ -40,3 +40,19 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
       - run: pnpm build
+
+  containers:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: docker build --target studio -t studio-check .
+      - run: docker build -t preview-check .
+      - name: Verify preview isolation
+        run: |
+          docker run -d --name preview -p 127.0.0.1:8080:8080 preview-check
+          curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8080/ | cmp - preview/index.html
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/session)" = 404

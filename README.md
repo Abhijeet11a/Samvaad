@@ -65,3 +65,11 @@ This free preview runs on a trusted loopback workstation. Keep it off public net
 - Up to 16 sessions, 12 projects per session, 10,000 characters and 500 blocks per script.
 - Up to 16 pending voice jobs and 128 MiB of take audio per session, 32 pending jobs and 512 MiB overall.
 - One export per session, eight total including queued jobs. Each mix supports up to 500 clips, 200 MB of input and one hour of output. Output is 24 kHz mono, 16-bit PCM WAV or 128 kbps MP3. Large mixes require sufficient browser memory.
+
+## Hosting
+
+[Public read-only preview](https://abhijeet11a.github.io/Samvaad/) serves only the sample page from the gh-pages branch. The default Docker target serves the same file on port 8080. It has no API proxy and requires no secrets.
+
+The private integration target (`docker build --target studio -t samvaad-studio .`) packages the compiled web app and existing Python services for integration testing. Its default command binds only the gateway to loopback. It does not launch a public studio. Keep the local launcher on loopback.
+
+Before enabling generation on a host, configure a verified login and callback on the final HTTPS origin, enforce session ownership and rate limits before every API request, and reserve per-account and global spend atomically in a durable store across restarts. Verify prepaid-only funding and denial at exhaustion before providing private provider configuration. The local request counter is insufficient on ephemeral hosting.
