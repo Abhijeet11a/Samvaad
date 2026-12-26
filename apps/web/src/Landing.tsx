@@ -16,15 +16,25 @@ type Props = {
   navigate:(path:string)=>void, format:"wav"|"mp3", onFormat:(format:"wav"|"mp3")=>void, onEdit:()=>void
 }
 
-const sample = `The station clock strikes midnight.
+const sample = `The cab honked twice. Aarav stood at the door, suitcase in one hand, his mother beside him.
 
-Aanya: You came. I thought I’d missed you.
+Aarav: [Nervously] Maa, what if I get to Mumbai and they realise they hired the wrong guy?
 
-Kabir: I promised I would.
+Maa: [Laughs] Then who sat through six interviews? Your father?
 
-Aanya: And the last train?
+Aarav: He did help. He switched off the mixer for the last one.
 
-Kabir: Let it go. We have the whole night.`
+Maa: [Softly] Remember your first day of school? I stood outside the gate till lunch.
+
+Aarav: You said you went home.
+
+Maa: [Pause] I lied.
+
+Aarav: [Softly] Maa, you can let go now.
+
+Maa: Beta, look down.
+
+He was still holding the corner of her dupatta. Aarav let go, hugged her tight, and stepped outside.`
 const repo = "https://github.com/Abhijeet11a/Samvaad"
 const columns = {Product:["How it works","Features","FAQ","Live demo","Pricing"],About:["About Samvaad","Contact","GitHub"],Legal:["Privacy policy","Terms of use","Data deletion"]}
 const languageNames = new Intl.DisplayNames(["en"],{type:"language"})

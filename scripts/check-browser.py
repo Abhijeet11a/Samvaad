@@ -50,7 +50,12 @@ def check(page, width):
     expect(page.get_by_text("500 free words left")).to_be_visible()
     if width < 600:
         page.locator(".theme-toggle").click()
-    page.get_by_label("Script", exact=True).fill("Keep these words")
+    page.get_by_role("button", name="Try a sample").click()
+    script = page.get_by_label("Script", exact=True)
+    sample = script.input_value()
+    assert "Aarav: [Nervously]" in sample and "Maa: [Laughs]" in sample
+    assert "dupatta" in sample and page.url.endswith("/sample")
+    expect(page.get_by_role("button", name="Edit in studio")).to_be_visible()
     page.get_by_role("button", name="Feedback", exact=True).click()
     dialog = page.get_by_role("dialog")
     expect(dialog).to_be_visible()
@@ -73,7 +78,7 @@ def check(page, width):
     dialog.get_by_text("Sign out", exact=True).click()
     expect(dialog.get_by_text("Signed out.")).to_be_visible()
     page.keyboard.press("Escape")
-    expect(page.get_by_label("Script", exact=True)).to_have_value("Keep these words")
+    expect(script).to_have_value(sample)
     assert not errors, errors
     print(width, "feedback, quota, sign-in, script, logout OK")
 

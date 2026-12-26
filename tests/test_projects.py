@@ -22,6 +22,22 @@ def scene(text, **extra):
                 mode="local", title="Scene", **extra)
 
 
+def test_landing_sample_cast_and_cues(client):
+    from pathlib import Path
+    from services.quota import word_count
+
+    source = Path(__file__).parents[1] / "apps/web/src/Landing.tsx"
+    text = source.read_text(encoding="utf8").split("const sample = `", 1)[1].split("`", 1)[0]
+    project = client.post("/projects", json=scene(text, automatic=True)).json()
+    assert {actor["name"] for actor in project["characters"]} == {"Narrator", "Aarav", "Maa"}
+    assert len({actor["voice"] for actor in project["characters"]}) == 3
+    lines = project["lines"]
+    assert len(lines) == 10 and lines[2]["sound"] == "LAUGH"
+    assert lines[4]["loudness"] < 1 and "…" in lines[6]["spoken"]
+    assert all("[" not in line["spoken"] for line in lines)
+    assert 90 <= sum(word_count(line["spoken"]) for line in lines) <= 120
+
+
 def test_automatic_performance_preserves_authored_words(client):
     text = ('Mira: [Softly] Hmm… tum kahan ho? [Pause] The train is here.\n'
             'Kabir: [Angrily] Uh… wait!\nMira: [Laughs] Sure.\n'
