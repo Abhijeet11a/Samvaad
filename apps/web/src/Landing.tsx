@@ -139,8 +139,7 @@ export function Landing(p:Props) {
         </div>
         <div className="below">
           {(problem || p.error) && <p role="alert">{problem || p.error}</p>}
-          <div>{!create && <button disabled={pending} onClick={()=>replace(sample)}><BookOpen/>Try a sample</button>}{!hosted && !create && !!p.text.trim() && <button disabled={pending} onClick={p.onEdit}>Edit in studio</button>}{link("How it works")}</div>
-          <p>Temporary session · Reloading clears your work. {link("Privacy policy")}</p>
+          <div>{!create && <button disabled={pending} onClick={()=>replace(sample)}><BookOpen/>Try a sample</button>}{!hosted && !create && !!p.text.trim() && <button disabled={pending} onClick={p.onEdit}>Edit in studio</button>}</div>
         </div>
       </div>
     </div>

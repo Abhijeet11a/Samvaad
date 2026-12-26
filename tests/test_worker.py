@@ -196,6 +196,30 @@ def test_retry_policy(studio, monkeypatch, code, attempts):
     assert calls == ["reserve"] * attempts
 
 
+def test_prepaid_exhaustion_stops_following_jobs(studio, tmp_path, monkeypatch):
+    from services import policy
+    client, calls = studio
+    monkeypatch.setattr(policy, "PRIVATE", tmp_path)
+    monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "prepaid")
+    monkeypatch.setattr(policy, "loopback", True)
+    monkeypatch.setattr(worker, "reserve", policy.reserve)
+
+    def empty(job, text):
+        calls.append(text)
+        error = RuntimeError("private")
+        error.status_code = 402
+        raise error
+
+    monkeypatch.setattr(worker, "convert", empty)
+    first = wait_for(client, submit(client), "failed")
+    assert first["error"] == policy.EXHAUSTED
+    wait_for(client, submit(client, line="two"), "failed")
+    assert len(calls) == 1 and not policy.reserve()
+    with monkeypatch.context() as restart:
+        restart.setenv("SAMVAAD_SERVICE_TOKEN", "new-launch")
+        assert policy.reserve()
+
+
 def test_budget_and_storage(studio, monkeypatch):
     client, calls = studio
     monkeypatch.setattr(worker, "reserve", lambda: False)

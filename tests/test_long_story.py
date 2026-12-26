@@ -1,6 +1,7 @@
 """Offline gateway-to-worker checks. No user scripts or provider access."""
 import io
 import json
+import sqlite3
 import time
 import wave
 from uuid import uuid4
@@ -38,6 +39,12 @@ def test_long_script_pipeline(tmp_path, monkeypatch, count):
     raw = "\n".join(f"{'Dev' if i%2 else 'Mira'}: [{cues[i%len(cues)]}] Hello, this is\n"
                     f"the next turn in this story, number {i}." for i in range(count))
     text = tools.reflow_document(raw)
+    if count == 38:
+        # Spread the extra words over turns to keep each within one TTS segment.
+        pad, extra = divmod(4819 - len(text), count)
+        text = "\n".join(line + " " + "a" * (pad - 1 + (i < extra))
+                         for i, line in enumerate(text.splitlines()))
+        assert len(text) == 4819
     apps = {8001: director.app, 8002: projects.app, 8003: worker.app}
     original = httpx.AsyncClient.request
     windows = []
@@ -68,9 +75,17 @@ def test_long_script_pipeline(tmp_path, monkeypatch, count):
         client.headers["authorization"] = "Bearer " + client.post("/api/session").json()["token"]
         payload = {"text": text, "mode": "sarvam"}
         monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "10")
-        assert client.post("/api/analyze", json=payload).status_code == 409
+        blocked = client.post("/api/analyze", json=payload)
+        assert blocked.status_code == 409
+        assert f"Estimated {count + (count+15)//16} requests" in blocked.json()["detail"]
         assert not windows and policy.remaining_requests() == 10
         monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "100")
+        if count == 38:
+            monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "prepaid")
+            assert not policy.reserve()
+            monkeypatch.setattr(policy, "loopback", True)
+            for _ in range(142):
+                assert policy.reserve()
         plan = client.post("/api/analyze", json=payload).json()
         assert sum(windows) == count and max(windows) <= 16
         assert "".join(b["text"] for b in plan["blocks"]) == text
@@ -92,7 +107,11 @@ def test_long_script_pipeline(tmp_path, monkeypatch, count):
                 else:
                     pytest.fail("Recording batch did not finish")
         assert len(calls) == len(set(calls)) == count
-        assert policy.remaining_requests() == 100-count-len(windows)
+        if count == 38:
+            with sqlite3.connect(tmp_path / "usage.sqlite") as db:
+                assert db.execute("SELECT count(*) FROM requests").fetchone()[0] == 183
+        else:
+            assert policy.remaining_requests() == 100-count-len(windows)
         export = client.post("/api/exports/"+str(uuid4()),
                              json=dict(project=project["id"], format="wav", clips=clips))
         assert export.status_code == 200 and export.content.startswith(b"RIFF")

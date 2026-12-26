@@ -9,7 +9,20 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
+SERVICES = {"director.main": 8001, "projects.main": 8002,
+            "voice.worker": 8003, "gateway.main": 8000}
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--loopback":
+        import uvicorn
+        from services import policy
+
+        policy.loopback = True
+        uvicorn.run(f"services.{sys.argv[2]}:app", host="127.0.0.1",
+                    port=SERVICES[sys.argv[2]], access_log=False, proxy_headers=False)
+        sys.exit()
+
     # Never pass the private provider environment to the frontend.
     os.chdir(Path(__file__).resolve().parent)
     web = {k: v for k, v in os.environ.items() if not k.startswith(("SARVAM_", "SAMVAAD_"))}
@@ -19,16 +32,14 @@ if __name__ == "__main__":
         backend[key] = os.getenv(key) or config.get(key) or ""
     processes = []
     try:
-        for service, port in [("director.main", "8001"), ("projects.main", "8002"),
-                              ("voice.worker", "8003"), ("gateway.main", "8000")]:
+        for service in SERVICES:
             env = backend.copy()
             if service != "voice.worker":
                 env.pop("SARVAM_TTS_MODEL")
             if service == "projects.main":
                 env.pop("SARVAM_API_KEY")
-            processes.append(subprocess.Popen([sys.executable, "-m", "uvicorn",
-                f"services.{service}:app", "--host", "127.0.0.1", "--port", port,
-                "--no-access-log"], env=env))
+            command = [sys.executable, "studio.py", "--loopback", service]
+            processes.append(subprocess.Popen(command, env=env))
         processes.append(subprocess.Popen([shutil.which("node"), "node_modules/vite/bin/vite.js"],
                                           cwd="apps/web", env=web))
         while all(p.poll() is None for p in processes):

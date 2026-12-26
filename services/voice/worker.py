@@ -14,7 +14,7 @@ import wave
 from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from services.policy import EMOTIONS, LANGUAGES, SOUNDS, VOICES, reserve
+from services.policy import exhausted, EMOTIONS, LANGUAGES, SOUNDS, VOICES, reserve
 
 SESSION_AUDIO = 128 * 1024**2
 MAX_AUDIO = 512 * 1024**2
@@ -224,7 +224,7 @@ def request_audio(job, text, stop):
             if status == 429:
                 raise Failure("Rate limited. Try again later.") from None
             if status == 402:
-                raise Failure("Voice generation is temporarily unavailable.") from None
+                raise Failure(exhausted()) from None
             raise Failure("Voice generation failed. Try again later.") from None
 
 

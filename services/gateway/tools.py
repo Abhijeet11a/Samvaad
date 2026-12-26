@@ -16,7 +16,7 @@ from services.gateway import production
 from services.sessions import current
 from services.gateway.allowance import reserve
 from services.director.script import labelled_speaker, STAGE
-from services.policy import LANGUAGES, remaining_requests
+from services.policy import exhausted, LANGUAGES, remaining_requests
 
 router = APIRouter(prefix="/api")
 
@@ -31,7 +31,9 @@ async def provider():
         raise HTTPException(504, "Sarvam timed out. Try again later.") from None
     except httpx.HTTPStatusError as exc:
         code = exc.response.status_code
-        messages = {402: "AI tools are temporarily unavailable.", 429: "Provider rate limit reached.",
+        if code == 402:
+            raise HTTPException(402, exhausted()) from None
+        messages = {429: "Provider rate limit reached.",
                     403: "Provider access unavailable.", 401: "Provider authorization failed."}
         raise HTTPException(code if code in messages else 502,
                             messages.get(code, "Sarvam rejected the request.")) from None

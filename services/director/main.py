@@ -10,7 +10,7 @@ from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .script import Annotation, Block, split_script
-from services.policy import EMOTIONS
+from services.policy import exhausted, EMOTIONS
 
 app = FastAPI(title="Samvaad script director")
 Mode = Literal["local", "sarvam"]
@@ -110,7 +110,7 @@ async def direct(blocks: list[Block], token: str, context: str = "") -> list[Blo
         if response.status_code == 429:
             raise HTTPException(429, "Analysis rate limit reached.")
         if response.status_code == 402:
-            raise HTTPException(402, "Analysis is currently unavailable.")
+            raise HTTPException(402, exhausted())
         response.raise_for_status()
         choice = response.json()["choices"][0]
         if choice.get("finish_reason") == "length":

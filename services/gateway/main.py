@@ -1,7 +1,7 @@
 """Loopback-only gateway for the temporary studio."""
 import os
 import asyncio
-from services.policy import reserve, remaining_requests
+from services.policy import EXHAUSTED, reserve, remaining_requests
 from services.director.script import labelled_speaker, split_script
 from services.gateway.production import router
 from services.gateway import assistance, tools, mix, access, writing, languages
@@ -48,19 +48,20 @@ async def analyze(request: Request):
     chunks = [data]
     if assisted:
         count = len(split_script(data["text"]))
+        if count > 64:
+            raise HTTPException(422, "AI direction supports up to 64 lines. Split this script into scenes.")
         if count > 16:
-            # Check the minimum speech work before spending on direction.
-            # Workers still reserve each individual segment atomically.
-            available = await asyncio.to_thread(remaining_requests) or 0
-            if available < count:
-                raise HTTPException(409, "Not enough capacity for this entire script right now. "
-                                         "Try a shorter scene or open Studio to work on individual lines.")
             chunks = [dict(data, window=[i, min(count, i+16)]) for i in range(0, count, 16)]
-            if len(chunks) > 4 or available < count + len(chunks):
-                raise HTTPException(422, "AI direction is unavailable for this script length.")
+        # Fresh generation only. Studio resumes missing takes without re-analysis.
+        available = await asyncio.to_thread(remaining_requests)
+        estimate = count + len(chunks)
+        if available is not None and available < estimate:
+            raise HTTPException(409, f"Estimated {estimate} requests for direction and speech. "
+                                     f"{available} local attempts left. Nothing was sent. "
+                                     "Open Studio to record individual lines.")
     try:
         body = {"mode": data["mode"], "blocks": []}
-        failures = {402: "AI direction is currently unavailable.",
+        failures = {402: EXHAUSTED,
                     413: "The script is too large for AI direction.",
                     422: "The script could not be directed automatically.",
                     429: "AI direction is busy. Try again later.",
