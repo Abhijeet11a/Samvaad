@@ -1,4 +1,5 @@
 import { Select } from "./Select"
+import { Progress } from "./Progress"
 import { apiFetch } from "./session.ts"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { api, type Job, type Line, type Character } from "./script"
@@ -15,7 +16,7 @@ const path = (key:string) => "exports/" + key
 export function Export({project,clips,disabled,initial,cache}:{cache?:Map<string,File>,initial?:"wav"|"mp3",project:string, clips:unknown[],disabled:boolean}) {
   const [format,setFormat] = useState<string>(initial ?? "wav")
   const [error,setError] = useState("")
-  const [progress,setProgress] = useState(0)
+  const [prepared,setPrepared] = useState(0)
   const [key,setKey] = useState("")
   const [result,setResult] = useState<{url:string,file:File}>()
   const share = useMemo(()=>result && typeof navigator.share==="function" && navigator.canShare?.({files:[result.file]}),[result])
@@ -39,13 +40,13 @@ export function Export({project,clips,disabled,initial,cache}:{cache?:Map<string
     const id = crypto.randomUUID()
     current.current = id
     setKey(id)
-    setProgress(0)
+    setPrepared(0)
     setResult(undefined)
     setError("")
     poll.current = window.setInterval(async()=>{
       try {
-        const status = await api<{progress:number}>(path(id))
-        if (current.current===id) setProgress(n=>Math.max(n,status.progress))
+        const status = await api<{prepared:number}>(path(id))
+        if (current.current===id) setPrepared(n=>Math.max(n,status.prepared))
       } catch { /* The render response carries the final error. */ }
     },400)
     try {
@@ -67,15 +68,15 @@ export function Export({project,clips,disabled,initial,cache}:{cache?:Map<string
   }
   return <>
     {key ? <>
-      <progress value={progress} max={100} aria-label="Export progress"/>
-      {progress>=75 ? "Encoding " : "Finishing mix "}{progress}%
+      {prepared===clips.length ? <Progress label={`Encoding ${format.toUpperCase()}…`}/> :
+        <Progress label="Assembling audio…" done={prepared} total={clips.length} unit="clips"/>}
       <button onClick={()=>api(path(key)+"/cancel",{}).catch(()=>setError("Unable to cancel export."))}>Cancel export</button>
     </> : <>
       <Select aria-label="Export format" value={format} options={["wav","mp3"].map(value=>({value,label:value.toUpperCase()}))}
         onChange={value=>{setFormat(value);setResult(undefined)}}/>
       {(!initial || !result) && <button className="primary press" disabled={disabled} onClick={render}>{error && !result ? "Retry export" : "Export mix"}</button>}
       {result && <>
-        {initial && <audio controls preload="auto" src={result.url} aria-label="Finished story"/>}
+        {initial && <><p role="status">Your story is ready</p><audio controls preload="auto" src={result.url} aria-label="Finished story"/></>}
         <a href={result.url} download={result.file.name}>Download {format.toUpperCase()}</a>
         {share ? <button className="outline" onClick={async()=>{
           try { await navigator.share({files:[result.file]}) }

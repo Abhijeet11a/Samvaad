@@ -25,7 +25,7 @@ def check(page, width):
                 "<head>", '<head><meta name="samvaad-mode" content="public">'))
         if path == "/api/auth/google":
             signed = True
-            return route.fulfill(status=303, headers={"location": ORIGIN + "/signed-in"})
+            return route.fulfill(content_type="text/html", body="<script>location.replace('/signed-in')</script>")
         if path == "/api/feedback":
             sent.append(route.request.post_data_json)
             return route.fulfill(json={"ok": True})
@@ -38,6 +38,9 @@ def check(page, width):
             return route.fulfill(json=dict(signedIn=signed, remaining=3000 if signed else 500,
                                            limit=3000 if signed else 500, accountLimit=3000))
         if path == "/api/analyze":
+            progress = page.get_by_role("progressbar")
+            expect(progress).to_be_visible()
+            assert progress.get_attribute("aria-valuenow") is None
             return route.fulfill(status=402, headers={"X-Samvaad-Quota": "exceeded"},
                                  json={"detail":"Sign in for more words."})
         return route.fulfill(json={"/api/session":{"token":"fixture"}, "/api/projects":[],
@@ -82,10 +85,20 @@ def check(page, width):
         expect(page.locator(".word-balance")).to_contain_text("Unlimited account words")
     else:
         expect(dialog.locator(".allowance")).to_contain_text("3,000 of 3,000")
-    dialog.get_by_text("Sign out", exact=True).click()
-    expect(dialog.get_by_text("Signed out.")).to_be_visible()
-    page.keyboard.press("Escape")
     expect(script).to_have_value(sample)
+    page.once("dialog", lambda d: d.dismiss())
+    dialog.get_by_text("Switch account").click()
+    expect(script).to_have_value(sample)
+    page.on("dialog", lambda d: d.accept())
+    if width < 600:
+        dialog.get_by_text("Switch account").click()
+        page.wait_for_url("**/signed-in")
+        page.get_by_text("Open a new studio").click()
+        expect(page.locator(".word-balance")).to_contain_text("Unlimited account words")
+    else:
+        dialog.get_by_text("Sign out", exact=True).click()
+        expect(page.get_by_text("500 free words left")).to_be_visible()
+    expect(script).to_have_value("")
     assert not errors, errors
     print(width, "feedback, quota, sign-in, script, logout OK")
 

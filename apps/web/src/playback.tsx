@@ -1,4 +1,5 @@
-import { playbackOrigin } from "./mix"
+import { generationPhase, playbackOrigin } from "./mix"
+import { Progress } from "./Progress"
 import { apiFetch } from "./session.ts"
 import { useMixer } from "./mixer"
 import { useEffect, useRef, useState } from "react"
@@ -14,6 +15,7 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
   const loaded = !!id && loadedId===id
   const [intent,setIntent] = useState<"story"|"result"|string>()
   const [preparing,setPreparing] = useState(false)
+  const [cancelled,setCancelled] = useState(false)
   const [tick,setTick] = useState(0)
   const audio = useRef<AudioContext|null>(null)
   const [playing,setPlaying] = useState<{id:string,story:boolean,paused:boolean,duration:number}>()
@@ -29,6 +31,7 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
   useEffect(() => {
     setJobs([])
     setLoaded(undefined)
+    setCancelled(false)
     setError("")
     stop()
     return () => { stopSolo(); batch.current = false }
@@ -88,6 +91,7 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
     if (blocked || batch.current || !project) return
     batch.current = true
     cancelPending.current = false
+    setCancelled(false)
     setSubmitting(true)
     setError("")
     try {
@@ -110,6 +114,7 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
 
   async function cancel(entries:Job[],all=false) {
     if (all) {
+      setCancelled(true)
       setPreparing(false)
       setIntent(undefined)
       batch.current = false
@@ -158,6 +163,7 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
   async function prepare(target:string) {
     if (batch.current || preparing) return
     if (dirty && target!=="result" && (!saveChanges || !await saveChanges())) return
+    setCancelled(false)
     setError("")
     setIntent(target)
     setPreparing(true)
@@ -190,6 +196,15 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
     setIntent(undefined)
   },[intent,preparing,submitting,loaded,jobs,mixer.complete,mixer.error,error])
   const cancelAll = ()=>cancel(running,true)
+  const recording = submitting || (loaded && !!running.length)
+  const working = !!intent || recording
+  const assembling = loaded && !preparing && !recording && ready.length===tracks.length
+  const phase = generationPhase(loaded,preparing,recording,ready.length,tracks.length)
+  const stopping = cancelled && !error && !assembling
+  const progress = (!loaded && error) || (mixer.error && assembling) ? null :
+    stopping && recording ? <Progress label="Cancelling recordings…"/> :
+    working || assembling ? <Progress {...phase}/> :
+      <p role="status">{stopping && "Generation cancelled. "}{ready.length} of {tracks.length} lines ready</p>
   const transport = project && <div className="transport" aria-label="Story preview">
     {mixer.panel}
     <button className="outline" disabled={!mixer.complete && (!canPrepare || !!intent || !!running.length)}
@@ -197,14 +212,14 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
       {mixer.running ? <><Pause/>Pause</> : <><Play/>{mixer.cursor ? "Resume" : intent==="story" ? "Preparing…" : "Play story"}</>}
     </button>
     {(playing || mixer.running || !!mixer.cursor) && <button aria-label="Stop playback" onClick={stop}><Square/></button>}
-    <div className="readiness" role="status">
+    {working || stopping ? <div className="readiness">{progress}</div> : <div className="readiness" role="status">
       <b>{ready.length + " / " + tracks.length + " ready"}</b>
       <small>{dirty ? saveChanges ? "Play saves your changes" : "Finish editing first" : mixer.complete ? "Ready to listen" : "Play prepares missing lines with Sarvam"}</small>
-    </div>
+    </div>}
     {(!!running.length || submitting || preparing) && <button onClick={cancelAll}>Cancel</button>}
     {error && <div role="alert">{error} <button onClick={() => { setTick(t=>t+1); setError("") }}>Refresh</button></div>}
   </div>
 
-  return {prepare,canPrepare,cancelAll,mixer,ready:ready.length,error,working:!!intent || submitting || !!running.length,allowance,tracks,playing,play,stop,jobs,blocked,submit,cancel,transport,submitting}
+  return {prepare,canPrepare,cancelAll,mixer,progress,assembling,error,working,allowance,tracks,playing,play,stop,jobs,blocked,submit,cancel,transport,submitting}
 }
 export type Production = ReturnType<typeof useProduction>

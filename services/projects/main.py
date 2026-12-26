@@ -214,7 +214,10 @@ def create(data: Analysis):
                 if not line.manual_speaker and member and line.character != member.id:
                     line.character = member.id
                     line.kind = block.kind
+                    line.selected = None
+                if line.spoken != spoken:
                     line.spoken = spoken
+                    line.language = "" if member and member.language == lang else lang
                     line.selected = None
                 if block.direction and not line.manual_note:
                     line.direction = settings["direction"]

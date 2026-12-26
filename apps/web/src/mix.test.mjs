@@ -1,6 +1,15 @@
+import {generationPhase} from "./mix.ts"
 import test from "node:test"
 import assert from "node:assert/strict"
 import {defaults,position,restore,peaks,mayClip,playbackOrigin,playbackWindow} from "./mix.ts"
+
+test("generation shows real counts only while matching takes are known",()=>{
+  assert.deepEqual(generationPhase(false,true,false,0,7),{label:"Checking recordings…"})
+  assert.deepEqual(generationPhase(true,false,true,3,7),{label:"Synthesizing voices…",done:3,total:7})
+  assert.deepEqual(generationPhase(true,false,false,3,7),{label:"Recordings ready",done:3,total:7})
+  assert.deepEqual(generationPhase(true,false,true,7,7),{label:"Generating a new take…"})
+  assert.deepEqual(generationPhase(true,false,false,7,7),{label:"Loading audio…"})
+})
 
 test("restore line mix after edits, rejecting duplicates and corrupt values",()=>{
   const b = {...defaults("b"),gap:200}

@@ -38,6 +38,7 @@ class Mix(BaseModel):
 class Render:
     def __init__(self):
         self.progress = 0
+        self.prepared = 0
         self.cancelled = False
         self.waiting = None
 
@@ -64,7 +65,8 @@ def discard(scope):
 
 @router.get("/{key}")
 async def progress(key: UUID):
-    return {"progress": active.get((current.get(), key), Render()).progress}
+    render = active.get((current.get(), key), Render())
+    return {"progress": render.progress, "prepared": render.prepared}
 
 
 @router.post("/{key}/cancel")
@@ -115,6 +117,7 @@ async def encode(root, mix, render):
             raise HTTPException(413, "Export up to one hour at a time.")
         args.extend(["-f", "wav", "-i", name])
         graph.append(filters)
+        render.prepared = i + 1
         render.progress = int(75 * (i + 1) / count)
     graph.append("".join(f"[c{i}]" for i in range(count)) + f"amix=inputs={count}:normalize=0:duration=longest[out]")
     render.check()

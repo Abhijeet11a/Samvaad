@@ -62,7 +62,7 @@ def test_writing_is_a_metered_preview(provider):
     assert len(requests) == 1
 
 
-def analyze_mixed(monkeypatch):
+def analyze_mixed(monkeypatch, phrases=None):
     from services.director.script import split_script
     monkeypatch.setenv("SAMVAAD_SERVICE_TOKEN", "fixture")
     text = "Mira: [Softly] Hmm… tum kahan ho? The train is here.\n" * 2
@@ -70,7 +70,7 @@ def analyze_mixed(monkeypatch):
     async def director(self, url, **kwargs):
         if url.endswith("/analyze"):
             return httpx.Response(200, request=httpx.Request("POST", url), json={
-                "mode": "sarvam", "blocks": [b.model_dump() for b in split_script(text)]})
+                "mode": "sarvam", "blocks": [dict(b.model_dump(), hindi_phrases=phrases) for b in split_script(text)]})
         return await self.request("POST", url, **kwargs)
 
     monkeypatch.setattr(httpx.AsyncClient, "post", director)
@@ -78,6 +78,24 @@ def analyze_mixed(monkeypatch):
     assert response.status_code == 200
     assert "".join(b["text"] for b in response.json()["blocks"]) == text
     return response.json()
+
+
+def test_model_selected_hindi_is_batched_and_validated(provider, monkeypatch):
+    requests, responses = provider
+    monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "4")
+    responses.append({"transliterated_text": "तुम कहाँ हो"})
+    result = analyze_mixed(monkeypatch, ["Mira", "unrelated", "tum kahan ho", "The train is here"])
+    assert len(requests) == 1 and json.loads(requests[0].content)["input"] == "tum kahan ho"
+    for block in result["blocks"]:
+        assert block["pronunciation"] == "Hmm… तुम कहाँ हो? The train is here."
+        assert "hindi_phrases" not in block and block["language_hint"] == "hi-IN"
+
+
+def test_ambiguous_and_multilingual_spans():
+    from services.gateway.languages import selected_words
+    text = "Hi Kal, Main office ja rahi hoon. Kal, 明日! नमस्ते।"
+    matches = selected_words(text, ["Kal", "Main", "ja rahi hoon", "Kal"], {"kal"})
+    assert [m[0] for m in matches] == ["Main", "ja", "rahi", "hoon"]
 
 
 def test_language_enrichment_separates_spans_and_reuses_results(provider, monkeypatch):

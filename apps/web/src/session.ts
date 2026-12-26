@@ -8,6 +8,7 @@ let discarded = false
 // The server still authorizes every request independently.
 export const publicStudio = typeof document !== "undefined" &&
   document.querySelector<HTMLMetaElement>('meta[name="samvaad-mode"]')?.content === "public"
+export const authPaused = typeof document !== "undefined" && !!document.querySelector('meta[name="auth-paused"]')
 const credentials = publicStudio ? "same-origin" : "omit"
 export type Account = {signedIn:boolean, unlimited?:boolean, remaining:number, limit:number, accountLimit:number}
 let checking:Promise<Account>|undefined

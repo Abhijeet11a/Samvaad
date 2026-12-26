@@ -139,7 +139,27 @@ def test_adjacent_cues():
 
 
 def test_partial_name(provider):
-    assert analyze_live("Aanyabelle: Hi").json()["blocks"][0]["speaker"] is None
+    block = analyze_live("Aanyabelle: Hi").json()["blocks"][0]
+    assert block["speaker"] == "Aanyabelle" and block["voice_type"] is None
+
+
+def test_role_alias_and_prose_boundaries():
+    from services.director.script import split_script
+    from services.director.performance import speech
+    text = ('Voice Over: Rain.\nSpeaker 1: Call Dev.\nSPEAKER 1: Now!\n'
+            'Zoë Khan: Hi.\nZoë ne kaha: “Dev, tum kahan ho?”\n'
+            '“On my way,” Dev replied.\n“Riya, wait!”\nरीना: रुको।\nஅமுதா: சரி.')
+    blocks = split_script(text)
+    assert "".join(b.text for b in blocks) == text
+    assert [b.speaker for b in blocks if b.kind == "dialogue"] == [
+        "Speaker 1", "Speaker 1", "Zoë Khan", "Zoë Khan", "Dev", None, "रीना", "அமுதா"]
+    assert speech(blocks[0].text, blocks[0].speaker)[0] == "Rain."
+    assert speech(blocks[2].text, blocks[2].speaker)[0] == "Now!"
+
+
+def test_mention_is_not_a_speaker(provider):
+    assert analyze_live("“Aanya, wait!”").json()["blocks"][0]["speaker"] is None
+    assert analyze_live("Aanya walked home.").json()["blocks"][0]["speaker"] == "Narrator"
 
 
 def test_length_stop_never_uses_partial_content_or_retries(provider, monkeypatch):

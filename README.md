@@ -1,10 +1,30 @@
-# Samvaad · संवाद
+# Samvaad | Voice studio for spoken stories
 
-**Every character deserves a voice.**
+> **Hosted safety notice**
+> A browser phishing warning is under investigation. Keep Safe Browsing enabled, leave the warning in place and avoid entering credentials. Use the local walkthrough below for evaluation.
 
 Samvaad is a script-first voice production studio for storytellers, audiobook creators and audio drama teams. It turns written narration and dialogue into an expressive, editable performance while keeping the author's words intact. Creators can cast recurring characters, direct individual lines, compare takes and regenerate one line without rebuilding the story.
 
-## What works today
+A narrator might need a quieter reading, while two characters need distinct voices and a shorter pause between replies. Samvaad keeps those choices attached to individual lines. A director can keep a good performance, change the timing around it and record just the reply that needs another take.
+
+## A first session for reviewers
+
+Start the [local studio](#quickstart) and choose **Try a sample**. For a smaller example, paste these lines into the composer.
+
+```text
+Narrator: The platform clock stopped at six.
+Mira: [Softly] Main office ja rahi hoon, Dev.
+Dev: Wait, tum kahan ho?
+Mira: I'm at the station.
+```
+
+1. Choose **Edit in studio** for a first pass without live generation. Look for three cast entries, four lines and the same Mira on both turns. The name at the end of Mira’s first sentence belongs to the dialogue.
+2. Inspect the text, cue and voice for each line. Change one assignment and check the other turns for that character. Save your changes before leaving the editor.
+3. With authorized provider access, try **Generate audio** from the composer. The status identifies the current step. A moving bar means the duration is unknown. Counts show completed units where the studio can measure them.
+4. Listen for three things in the result. Does the narrator sound distinct? Does the English word “office” stay natural in the Hindi sentence? Is there enough space before Dev replies? Retake a line for delivery and use the timeline for spacing.
+5. Download WAV for further editing or MP3 for a smaller listening copy. Play the downloaded file before closing the session.
+
+## Studio capabilities
 
 - Start with an idea, genre, cast and direction or paste an existing script. Edit a Sarvam 105B draft before using it. Import UTF-8 TXT and Markdown locally.
 - Use Sarvam 105B for contextual character analysis and performance suggestions. The original script remains the source of the spoken words.
@@ -26,6 +46,12 @@ Samvaad is a script-first voice production studio for storytellers, audiobook cr
 
 Mixed-language detection combines script heuristics and optional language assistance. Roman Hindi spans are chosen conservatively. Names, accents, timing and emotional interpretation still need listening review. The original script stays editable. Stage directions shape supported controls, and free-form notes are for review.
 
+### Writing dialogue that survives a second draft
+
+Use a consistent label for each person. For unnamed voices, try `Guard 1:` and `Guard 2:`. Give the narrator a separate line. In prose, put dialogue in quotation marks and include a nearby attribution. Check the cast when a scene contains several possible speakers. A missing label is a prompt for editorial judgment.
+
+For Hinglish, keep the spelling you want to edit. Assisted analysis selects Roman Hindi phrases from the original line. The speech preparation step checks the selection, protects cast names and converts recognized words for Hindi synthesis. For example, the intended reading of `Main office ja rahi hoon` is `मैं office जा रही हूँ`. The editor keeps the Roman version. Unknown spellings can pass through unchanged. Always listen back to names and words shared across languages.
+
 ## Sarvam tools
 
 | Product | Studio use |
@@ -42,7 +68,31 @@ Mixed-language detection combines script heuristics and optional language assist
 
 ## How it is built
 
-The React and TypeScript studio calls a FastAPI gateway. Separate services handle project storage, script direction and voice synthesis. Two voice workers rotate between sessions. Web Audio handles playback and two background render slots run local FFmpeg. A completed take stays attached to its source line, so changing another line does not require regenerating it. See [component sources and licenses](docs/components.md).
+```mermaid
+flowchart TD
+    A[Composer and studio] --> B[FastAPI gateway]
+    B --> C[Script director]
+    B --> D[Temporary project store]
+    B --> E[Voice queue]
+    B --> F[FFmpeg mix and export]
+    C --> G[Sarvam analysis]
+    B --> H[Sarvam language and import tools]
+    E --> I[Sarvam speech synthesis]
+    B --> J[Hosted identity and allowances]
+    J --> K[(PostgreSQL)]
+    F --> L[WAV or MP3 download]
+```
+
+| Area | Implementation | Responsibility |
+| --- | --- | --- |
+| Browser | React, TypeScript, Vite, Web Audio | Script editing, cast controls, playback and timeline |
+| Direction | Python, FastAPI, Pydantic | Parse the source, validate proposed labels and prepare spoken text |
+| Projects | SQLite in memory | Associate speakers, revisions, takes and mix choices with one temporary session |
+| Rendering | Python workers and FFmpeg | Prepare audio, combine selected clips and encode the download |
+| Hosted accounts | Google OpenID Connect and PostgreSQL | Verify identity and enforce usage across sessions |
+
+
+The React and TypeScript studio calls a FastAPI gateway. Separate services handle project storage, script direction and voice synthesis. Two voice workers rotate between sessions. Web Audio handles playback and FFmpeg renders on the studio server. A completed take stays attached to its source line, so changing another line does not require regenerating it. See [component sources and licenses](docs/components.md).
 
 ## Temporary sessions
 
@@ -56,20 +106,38 @@ AI actions send the relevant text, documents or audio to Sarvam. Its retention t
 
 Requirements are Python 3.11, Node.js 24 and pnpm 11.25.0. From the repository root, create a Python virtual environment, install `requirements.txt`, run `pnpm --dir apps/web install --frozen-lockfile`, then start `studio.py` with the virtual environment's Python. Open `http://127.0.0.1:5173` to try local script analysis. Live Sarvam features require your own authorized access and server-side environment configuration.
 
+```sh
+python -m venv .venv
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
+# macOS or Linux users can instead run source .venv/bin/activate
+python -m pip install -r requirements.txt
+pnpm --dir apps/web install --frozen-lockfile
+python studio.py
+```
+
+Keep configuration private. Review the example environment settings before enabling provider calls. If a feature is unavailable, check local analysis first, then the provider configuration and your remaining allowance. Repeated generation can consume additional usage.
+
+### Verification
+
 Run `python -m pytest`, `pnpm --dir apps/web test` and `pnpm --dir apps/web build` to verify the checkout. [Development progress](docs/progress.md) records completed checks and limitations. [GitHub Actions](https://github.com/Abhijeet11a/Samvaad/actions) runs the automated checks on each push.
 
-## Workstation limits
+## Limits and recovery
 
-This free preview runs on a trusted loopback workstation. Keep it off public networks. Preview access depends on available resources. Live speech has been checked in Hindi and English among eleven language options. The local allowance counts attempts across sessions. Provider charges can depend on duration, text length or page count, including requests already sent when you cancel.
+- Scripts support up to 10,000 characters and 500 blocks. Split long work at scene boundaries. Recheck the cast after starting a separate session.
+- Review extracted PDF text for page headers, reading order and speaker breaks. Dictation depends on browser microphone permissions. A transcript can miss pauses or change a name.
+- If generation stops, inspect completed takes before retrying. A canceled request may already have reached the provider. Playback of existing audio is free.
+- Output is mono at 24 kHz. WAV uses 16-bit PCM and MP3 uses 128 kbps. Large mixes require sufficient browser memory. Device sharing depends on browser support.
+- Local tests use synthetic provider responses. Database integration tests require an isolated test database. Automated results cannot establish the quality of an accent or the naturalness of a performance.
 
-- Up to 16 sessions, 12 projects per session, 10,000 characters and 500 blocks per script.
-- Up to 16 pending voice jobs and 128 MiB of take audio per session, 32 pending jobs and 512 MiB overall.
-- One export per session, eight total including queued jobs. Each mix supports up to 500 clips, 200 MB of input and one hour of output. Output is 24 kHz mono, 16-bit PCM WAV or 128 kbps MP3. Large mixes require sufficient browser memory.
+## Accounts and privacy
 
-## Hosting
+Where enabled, guests receive 500 words. Signing in adds a separate lifetime allowance of 3,000 words for a standard account. The account panel shows the applicable balance. Shared service limits still apply. There is no checkout or automatic renewal.
 
-[Public read-only preview](https://abhijeet11a.github.io/Samvaad/) serves only the sample page from the gh-pages branch. The explicit Docker target `preview` serves the same file on port 8080. It has no API proxy and requires no secrets.
+Google handles authentication on its own domain. Samvaad verifies the response on the server and uses a pseudonymous identifier for usage accounting. The sign-in flow does not store your raw email or Google password. Feedback is separate and may include contact information you choose to provide.
 
-Render uses the final Docker stage and starts locked. [Set up the hosted gateway](docs/hosted.md) for Google sign-in, private feedback and durable PostgreSQL allowances. Guests start with 500 words. Google sign-in adds a separate lifetime allowance of 3,000 words. There are no paid plans or automatic renewals.
+**Switch account** closes temporary studios in the browser before opening Google’s account chooser. Download your audio and copy the script first. Canceling the chooser leaves you signed out. New sign-ins and switching are paused in the production image while the reported warning is investigated.
 
-Keep the workstation launcher on loopback. Its local prepaid setting cannot enable hosted access.
+## Deployment notes
+
+The workstation launcher is for loopback use. The static preview contains a sample only. The hosted build requires separate configuration for identity, storage and provider access. See the [hosted setup guide](docs/hosted.md) for deployment prerequisites. Keep credentials out of browser builds, screenshots, feedback and issue reports.

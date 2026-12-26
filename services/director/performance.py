@@ -79,9 +79,11 @@ def speech(text, speaker):
 
     spoken = TOKEN.sub(render, text).strip()
     if speaker:
-        label = re.escape(speaker)
+        # A canonical actor can have a shorter authored label.
+        from .script import labelled_speaker
+        label = re.escape(labelled_speaker(spoken.lstrip("… ")) or speaker)
         if speaker == "Narrator":
-            label = "(?:Narrator|Narration|कथावाचक|Scene|दृश्य)"
+            label = "(?:Narrator|Narration|कथावाचक|Scene|दृश्य|Voiceover|Voice Over|वाचक)"
         spoken = re.sub(r"^((?:…\s*)*)" + label + r"\s*(?::|\r?\n)\s*", r"\1", spoken, count=1, flags=re.I)
     return spoken.strip(), cues
 

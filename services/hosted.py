@@ -118,8 +118,14 @@ def create_app(web: Path):
                         or "transfer-encoding" in request.headers):
                     return access.reject(413, "Request too large.")
         try:
+            if path.startswith("/api/auth/") and os.getenv("PAUSE_GOOGLE_AUTH") == "1":
+                return access.reject(503, "Google sign-in is paused during a security review.")
             if path in ACCOUNT:
                 response = await call_next(request)
+                if (response.status_code == 200 and
+                        (path == "/api/logout" or path == "/api/account" and request.method == "DELETE")):
+                    await asyncio.gather(*(access.revoke(key) for key, session in list(access.sessions.items())
+                                           if session.browser == request.state.browser_id))
             else:
                 response = await studio(request, call_next)
         except HTTPException as exc:
@@ -150,11 +156,13 @@ def create_app(web: Path):
         html = (web / "index.html").read_text(encoding="utf8")
         if app.state.live:
             html = html.replace("<head>", '<head><meta name="samvaad-mode" content="public">', 1)
+            if os.getenv("PAUSE_GOOGLE_AUTH") == "1":
+                html = html.replace("<head>", '<head><meta name="auth-paused" content="true">', 1)
         return HTMLResponse(html, headers={
             "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; "
                                        "media-src 'self' blob:; frame-ancestors 'none'; "
-                                       "object-src 'none'; base-uri 'none'",
+                                       "object-src 'none'; base-uri 'none'; form-action 'self'",
             "Referrer-Policy": "no-referrer",
             "Permissions-Policy": "microphone=(self), camera=()" if app.state.live else "microphone=(), camera=()",
         })

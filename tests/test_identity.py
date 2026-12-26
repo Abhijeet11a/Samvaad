@@ -118,6 +118,8 @@ def test_browser_flow(browser, monkeypatch):
     start = browser.get("/api/auth/google")
     query = parse_qs(urlsplit(start.headers["location"]).query)
     assert query["code_challenge_method"] == ["S256"]
+    assert urlsplit(start.headers["location"]).netloc == "accounts.google.com"
+    assert query["prompt"] == ["select_account"]
     assert query["scope"] == ["openid email"]
     assert "code_verifier" not in query
     callback = "/api/auth/callback"
@@ -234,6 +236,19 @@ def test_identity_readiness_and_retention(browser, monkeypatch):
         with monkeypatch.context() as invalid:
             invalid.setenv(key, value)
             assert not identity._check()
+
+
+def test_paused_auth(tmp_path, monkeypatch):
+    from services.hosted import create_app
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<head></head>")
+    monkeypatch.setenv("PAUSE_GOOGLE_AUTH", "1")
+    app = create_app(tmp_path)
+    app.state.live = True
+    client = TestClient(app, base_url=ORIGIN)
+    assert "auth-paused" in client.get("/").text
+    for path in ("google", "callback"):
+        assert client.get("/api/auth/" + path).status_code == 503
 
 
 def test_hosted_guard(tmp_path, monkeypatch):

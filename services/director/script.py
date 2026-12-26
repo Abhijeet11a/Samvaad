@@ -17,18 +17,19 @@ class Annotation(BaseModel):
 
 
 class Block(Annotation):
+    hindi_phrases: list[str] | None = Field(default=None, exclude_if=lambda v: v is None)
     text: str
 
 
 QUOTES = re.compile(r'“[^“”]+”|"[^"]+"|‘[^‘’]+’')
-LABEL = re.compile(r"^\s*([^\W\d_][\w\u0900-\u0963 .’'-]{0,79})(?<!\d):\s*(?=\S)")
+LABEL = re.compile(r"^\s*([^\W\d_][\w\u0900-\u0d7f .’'-]{0,79}):\s*(?=\S)")
 CUE = re.compile(r"[A-Z][A-Z ’'-]{1,49}")
-NAME = r"([A-Z][a-zA-Z’'-]{0,49}|[\u0900-\u0963]{1,50})"
-VERB = r"(?:said|whispered|asked|replied|shouted|cried|murmured|called|answered|कहा|बोली|बोला|पूछा|चिल्लाया|चिल्लाई)"
-BEFORE = re.compile(rf"(?<!\w){NAME}\s+(?:ने\s+)?{VERB}\s*[,ः:-]?\s*$")
-AFTER = re.compile(rf"^\s*[,—-]?\s*{NAME}\s+(?:ने\s+)?{VERB}(?!\w)")
+NAME = r"([^\W\d_][^\W\d_’'-]*(?:[’'-][^\W\d_]+)*|[\u0900-\u0963]{1,50})"
+VERB = r"(?:said|whispered|asked|replied|shouted|cried|murmured|called|answered|says|asks|replies|whispers|kaha|bola|boli|poocha|pucha|कहा|बोली|बोला|पूछा|चिल्लाया|चिल्लाई)"
+BEFORE = re.compile(rf"(?<!\w){NAME}\s+(?:(?:ने|ne)\s+)?{VERB}\s*[,ः:-]?\s*$")
+AFTER = re.compile(rf"^\s*[,—-]?\s*{NAME}\s+(?:(?:ने|ne)\s+)?{VERB}(?!\w)")
 PRONOUNS = {"I", "He", "She", "We", "They", "You", "It", "वह", "उसने", "मैं", "तुम", "हम"}
-NARRATORS = {"narrator", "narration", "कथावाचक", "scene", "दृश्य"}
+NARRATORS = {"narrator", "voiceover", "voice over", "वाचक", "narration", "कथावाचक", "scene", "दृश्य"}
 
 
 def labelled_speaker(text: str) -> str | None:
@@ -38,6 +39,9 @@ def labelled_speaker(text: str) -> str | None:
         labelled = labelled[cue.end():].lstrip()
     if match := LABEL.match(labelled):
         name = match[1].strip()
+        if (name[-1].isdigit() and labelled[match.end():][:1].isdigit()
+                or re.search(r"\s" + VERB + "$", name, re.I)):
+            return None
         return "Narrator" if name.casefold() in NARRATORS else name
     return None
 
@@ -47,9 +51,14 @@ def attribute(before: str, after: str) -> str | None:
     if cue and re.match(r'[\s,:ः-]*[“"‘]', after[cue.end():]):
         after = ""
     names = {m[1] for m in (BEFORE.search(before), AFTER.match(after)) if m}
-    if len(names) != 1 or names & PRONOUNS:
+    if len(names) != 1:
         return None
-    return names.pop()
+    name = names.pop()
+    if name.casefold() in {p.casefold() for p in PRONOUNS} | {"usne", "woh", "vo", "main", "they", "someone"}:
+        return None
+    if name[0].islower() and name not in {"mother", "father", "teacher", "doctor", "child", "guard", "boy", "girl"}:
+        return None
+    return name
 
 
 def split_script(text: str) -> list[Block]:
@@ -101,4 +110,18 @@ def split_script(text: str) -> list[Block]:
         result.append(block)
     if pending and result:
         result[-1].text += pending
+    # Preserve first spelling and use a short alias only when unique in this script.
+    roster, explicit = {}, set()
+    for block in result:
+        if block.speaker:
+            key = " ".join(block.speaker.split()).casefold()
+            roster.setdefault(key, block.speaker)
+            if labelled_speaker(block.text) or CUE.fullmatch(block.text.strip().splitlines()[0]):
+                explicit.add(key)
+    for block in result:
+        if block.speaker and block.speaker != "Narrator":
+            key = " ".join(block.speaker.split()).casefold()
+            matches = [v for k, v in roster.items() if k.startswith(key + " ")
+                       and k.split()[1].isalpha() and k.split()[0] not in {"speaker", "person", "voice", "guest"}]
+            block.speaker = matches[0] if key not in explicit and len(matches) == 1 else roster[key]
     return result or blocks

@@ -1,6 +1,7 @@
 import { Select } from "./Select"
 import { InfoPage } from "./InfoPage"
 import { Export } from "./mixer"
+import { Progress } from "./Progress"
 import { leaveComposer, useLineMotion, useReveal, useWorkspaceMotion } from "./motion"
 import { useProduction } from "./playback"
 import { AddCharacter, Controls } from "./controls"
@@ -336,15 +337,14 @@ function Studio() {
     {guidePage && <InfoPage path={path} navigate={next=>next==="/" ? void home() : navigate(next)} onDelete={removeSession}/>}
     {project && path==="/result" ? <main className="result-page"><section className="result-card">
       <small><a className="home-link" href="/" onClick={e=>{e.preventDefault();void home()}}>Samvaad</a> · {project.lines.length} lines</small>
-      <h1>{production.mixer.complete ? "Your story is ready" : production.working ? "Rendering voices…" : "Your story"}</h1>
+      <h1>Your story</h1>
       {notice && <p role="status">{notice}</p>}
       {!production.mixer.complete && <>
-        <progress aria-label="Rendering voices" max={project.lines.length} value={production.ready}/>
-        <p role="status">{production.ready} of {project.lines.length} lines ready</p>
-        {production.working ? <button onClick={production.cancelAll}>Cancel</button> :
+        {production.progress}
+        {production.working ? !production.assembling && <button onClick={production.cancelAll}>Cancel</button> :
           production.mixer.error ? <button onClick={production.mixer.retry}>Retry loading audio</button> :
-          production.ready<project.lines.length && <button onClick={()=>{void refresh();production.prepare("result")}}>Retry unfinished lines</button>}
-        {production.error && <p role="alert">{production.error}</p>}
+          <button onClick={()=>{void refresh();production.prepare("result")}}>Retry unfinished lines</button>}
+        {(production.mixer.error || production.error) && <p role="alert">{production.mixer.error || production.error}</p>}
       </>}
       {production.mixer.complete && <Export cache={rendered.current} initial={format} disabled={false} project={project.id} clips={production.mixer.exportClips}/>}
       <button className="outline" onClick={()=>navigate("/studio")}>Edit in studio</button>
@@ -401,7 +401,7 @@ function Studio() {
           <footer>
             {error && <p role="alert"><CircleAlert/>{error}<button onClick={()=>{setError("");void refresh();void list()}}>Refresh</button></p>}
             {length>limit && <p role="alert">Shorten your script to 10,000 characters.</p>}
-            {busy && <div className="skeleton" role="status">{phase}</div>}
+            {busy && <Progress label={phase}/>}
             <div className="toolbar">
               {!editing && <span className="count" role="status">{dirty ? "Unsaved changes" : <><Check/>Saved for this session</>}</span>}
               {editing ? <button disabled={locked} onClick={()=>{setEditing(false);setText(project.text);setError("")}}>Cancel edit</button> : saveButton}

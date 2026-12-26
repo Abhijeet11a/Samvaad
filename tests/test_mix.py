@@ -122,9 +122,9 @@ def test_parallel_exports_scope_same_id_and_cancel_queued(studio, monkeypatch):
         right = pool.submit(client.post, url, json=dict(payload, format="mp3"), headers=b)
         try:
             both.wait()
-            assert client.get(url, headers=c).json()["progress"] == 0
+            assert client.get(url, headers=c).json() == {"progress": 0, "prepared": 0}
             assert not client.post(url + "/cancel", headers=c).json()["cancelled"]
-            assert client.get(url, headers=a).json()["progress"] == 75
+            assert client.get(url, headers=a).json() == {"progress": 75, "prepared": len(payload["clips"])}
             assert client.get(url, headers=b).json()["progress"] == 75
             queued = pool.submit(client.post, url, json=payload, headers=c)
             for _ in range(100):

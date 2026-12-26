@@ -2,7 +2,7 @@
 import os
 import asyncio
 from services.policy import EXHAUSTED, reserve, remaining_requests
-from services.director.script import labelled_speaker, split_script
+from services.director.script import split_script
 from services.gateway.production import router
 from services.gateway import assistance, tools, mix, access, writing, languages
 
@@ -100,14 +100,6 @@ async def analyze(request: Request):
         if "".join(block["text"] for block in body["blocks"]) != data["text"]:
             raise ValueError
         if data["mode"] == "sarvam":
-            # Authored labels win over guesses, including when the model
-            # mistakes the speaker cue for part of the narration.
-            for block in body["blocks"]:
-                if speaker := labelled_speaker(block["text"]):
-                    if (block.get("speaker") or "").casefold() != speaker.casefold():
-                        block.pop("voice_type", None)
-                    block["speaker"] = speaker
-                    block["kind"] = "narration" if speaker == "Narrator" else "dialogue"
             await languages.enrich(body, request)
         return body
     except (httpx.HTTPError, ValueError, KeyError, TypeError):

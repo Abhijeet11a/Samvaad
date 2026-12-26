@@ -25,7 +25,7 @@ EXPOSE 8080
 
 # Render builds the last stage by default.
 FROM studio AS production
-ENV MALLOC_ARENA_MAX=2 OMP_NUM_THREADS=1
+ENV PAUSE_GOOGLE_AUTH=1 MALLOC_ARENA_MAX=2 OMP_NUM_THREADS=1
 RUN python -c "import imageio_ffmpeg as ff; print(ff.get_ffmpeg_version())"
 EXPOSE 10000
 CMD ["python", "-m", "services.hosted"]

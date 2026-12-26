@@ -1,6 +1,7 @@
+import { Progress } from "./Progress"
 import {useEffect, useRef, useState, type ReactNode} from "react"
 import {ArrowRight, ArrowUpRight, AudioLines, BookOpen, FileText, Languages, Moon, Sparkles, Sun, X} from "lucide-react"
-import {apiFetch, markDirty, type Account} from "./session"
+import {authPaused, apiFetch, markDirty, type Account} from "./session"
 import { Select } from "./Select"
 import { pagePaths } from "./InfoPage"
 import {limit} from "./script"
@@ -136,14 +137,14 @@ export function Landing(p:Props) {
             {p.account && <div className="word-balance">
               {p.account.unlimited ? <span>Unlimited account words</span> :
                 <span>{p.account.remaining.toLocaleString()} free {p.account.remaining===1?"word":"words"} left</span>}
-              {p.account.remaining===0 && !p.account.signedIn && <span>Sign in with Google for a separate allowance.</span>}
+              {!authPaused && p.account.remaining===0 && !p.account.signedIn && <span>Sign in with Google for a separate allowance.</span>}
             </div>}
             <div className="meta"><span>{hosted ? "Browser-only preview. Sign-in and audio generation are unavailable." : generating ? (p.live?"Drafting sends this brief to Sarvam.":"AI writing unavailable. Try again later.") :
               !create && (p.live ? "Generating sends script and direction to Sarvam for AI processing." :
                 "Audio generation unavailable. You can still edit in the studio.")}</span>
               <span role={count>max?"alert":undefined}>{count.toLocaleString()} / {max.toLocaleString()}</span></div>
           </div>
-          {pending && <div className="waiting" role="status">{writing?"Drafting with Sarvam…" : p.phase || "Finding speakers and narration…"}</div>}
+          {pending && <div className="waiting"><Progress label={writing?"Drafting with Sarvam…" : p.phase || "Finding speakers and narration…"}/></div>}
           <div className="compose-actions">
             {!create ? p.tools : draft!==undefined ? <button onClick={()=>{if(confirm("Discard this draft and return to your idea?"))setDraft(undefined)}}>Edit idea</button> : <span>Review before use</span>}
             {!create && <div className="format-switch" role="group" aria-label="Download format">

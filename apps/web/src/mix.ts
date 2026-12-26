@@ -1,3 +1,10 @@
+export function generationPhase(loaded:boolean, preparing:boolean, working:boolean, ready:number, total:number) {
+  if (!loaded || preparing) return {label:"Checking recordings…"}
+  if (ready===total && working) return {label:"Generating a new take…"}
+  if (ready===total) return {label:"Loading audio…"}
+  return {label:working ? "Synthesizing voices…" : "Recordings ready",done:ready,total}
+}
+
 export type Setting = {line:string, volume:number, gap:number, fade:number}
 export const defaults = (line:string):Setting => ({line, volume:100, gap:0, fade:0})
 

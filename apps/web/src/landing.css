@@ -36,8 +36,7 @@
 .brief { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-top:12px }
 .brief label { font-size:12px; color:var(--quiet); min-width:0 }
 .brief :is(input,select) { appearance:auto; width:100%; max-width:none; margin-top:5px; padding:10px; border-radius:8px; border:1px solid var(--line); background:var(--canvas); color:var(--text); font-size:14px }
-.waiting { padding:12px 24px; color:var(--amber); background:linear-gradient(100deg,var(--panel),var(--raised),var(--panel)); background-size:200% 100% }
-@media(prefers-reduced-motion:no-preference){.waiting {animation:pending 1.8s linear infinite} @keyframes pending { to {background-position:-200% 0} }}
+.waiting { padding:12px 24px; background:var(--tint) }
 .foot { border-top:1px solid var(--line); padding:54px 6% 28px; background:var(--panel) }
 .columns { display:grid; grid-template-columns:2fr repeat(3,1fr); gap:30px; max-width:1220px; margin:auto }
 .columns h2 { font-size:14px; margin-bottom:12px; text-transform:none; letter-spacing:normal; color:var(--text) }

@@ -137,6 +137,8 @@ def status(principal: str, signed_in: bool) -> tuple[int, int]:
 
 
 def denied(signed_in):
+    if os.getenv("PAUSE_GOOGLE_AUTH") == "1":
+        signed_in = True  # Avoid prompting guests to sign in during a pause.
     message = ("This exceeds your remaining free words. Try a shorter selection." if signed_in
                else "This exceeds your guest allowance. Sign in with Google for more free words.")
     return HTTPException(402, message, headers={"X-Samvaad-Quota": "exceeded"})

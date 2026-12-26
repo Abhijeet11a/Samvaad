@@ -124,6 +124,21 @@ def test_reanalysis_resolves_ambiguity_but_keeps_manual_choices(client):
     assert again["emotion"] == "fear" and again["direction"] == "Quiet, then surprised"
 
 
+def test_reanalysis_invalidates_stale_pronunciation_only(client):
+    data = scene("Mira: [Softly] tum kahan ho? Call me.")
+    project = client.post("/projects", json=data).json()
+    before = project["lines"][0]
+    before["selected"] = "take"
+    saved = client.post("/projects/" + project["id"], json=project).json()
+    data.update(id=project["id"], revision=saved["revision"], mode="sarvam")
+    data["blocks"][0].update(pronunciation="तुम कहाँ हो? Call me.", language_hint="hi-IN")
+    updated = client.post("/projects", json=data).json()
+    line = updated["lines"][0]
+    assert (line["id"], line["character"], line["text"]) == (before["id"], before["character"], before["text"])
+    assert line["spoken"] == "तुम कहाँ हो? Call me." and line["selected"] is None
+    assert updated["characters"] == project["characters"]
+
+
 def test_alternate_isolated_cast_and_revision(client):
     source = client.post("/projects", json=scene("Mira: Mira!\nKai: Hello.")).json()
     a, b = source["lines"]
