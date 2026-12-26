@@ -2,6 +2,8 @@
 import asyncio
 from io import BytesIO
 import subprocess
+import tempfile
+from pathlib import Path
 import wave
 from imageio_ffmpeg import get_ffmpeg_exe
 from services.policy import remaining_requests
@@ -54,12 +56,18 @@ async def review(data: Review):
 def clips(audio, mime):
     # Decode once. Bound PCM to slightly beyond three minutes to detect overflow.
     try:
-        pcm = subprocess.run([
-            get_ffmpeg_exe(), "-v", "error", "-xerror", "-protocol_whitelist", "pipe",
-            "-f", "webm" if mime == "audio/webm" else "mov", "-i", "pipe:0",
-            "-t", "181", "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"
-        ], input=audio, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=15, check=True).stdout
+        # MP4 sample tables can require seeking even for fragmented recordings.
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "note"
+            source.write_bytes(audio)
+            demux = ["-f", "webm"] if mime == "audio/webm" else [
+                "-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0"]
+            pcm = subprocess.run([
+                get_ffmpeg_exe(), "-nostdin", "-v", "error", "-xerror",
+                "-protocol_whitelist", "file", *demux, "-i", str(source),
+                "-t", "181", "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"
+            ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                timeout=15, check=True).stdout
     except (subprocess.SubprocessError, OSError):
         raise HTTPException(422, "Could not decode this recording.") from None
     if not pcm or len(pcm) > 180 * 32000:

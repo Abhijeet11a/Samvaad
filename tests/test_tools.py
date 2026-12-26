@@ -279,3 +279,24 @@ def test_long_dictation(provider, monkeypatch):
     provider[1].extend({"text": word} for word in ("One", "two", "three"))
     assert client.post("/api/dictate", content=audio, headers=headers).json() == {"text": "One two three"}
     assert len(provider[0]) == 3
+
+
+@pytest.mark.parametrize("duration", [179, 182])
+def test_seekable_mp4_limit(duration, tmp_path):
+    import subprocess
+    from fastapi import HTTPException
+    from imageio_ffmpeg import get_ffmpeg_exe
+    from services.gateway.assistance import clips
+    source = tmp_path / "recording.mp4"
+    subprocess.check_call([get_ffmpeg_exe(), "-v", "error", "-f", "lavfi",
+        "-i", f"sine=frequency=310:duration={duration}", "-c:a", "aac", "-b:a", "64k",
+        str(source)])
+    audio = source.read_bytes()
+    if duration > 180:
+        with pytest.raises(HTTPException) as error:
+            clips(audio, "audio/mp4")
+        assert error.value.status_code == 422 and "three minutes" in error.value.detail
+    else:
+        parts = clips(audio, "audio/mp4")
+        assert len(parts) == 7
+        assert 179 <= sum(len(part) - 44 for part in parts) / 32000 <= 180

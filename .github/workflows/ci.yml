@@ -54,5 +54,6 @@ jobs:
       - name: Verify preview isolation
         run: |
           docker run -d --name preview -p 127.0.0.1:8080:8080 preview-check
-          curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8080/ | cmp - preview/index.html
+          curl --retry 5 --retry-all-errors -fsS http://127.0.0.1:8080/ -o /tmp/preview.html
+          cmp /tmp/preview.html preview/index.html
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/session)" = 404
