@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse
 from imageio_ffmpeg import get_ffmpeg_exe
 from pydantic import BaseModel, ConfigDict, Field
 from services.sessions import Scope, current
+from services import policy
 
 from services.gateway import production
 
@@ -101,11 +102,15 @@ async def encode(root, mix, render):
         render.check()
         data = (await production.audio(clip.take)).body
         size += len(data)
+        if policy.hosted and (size > 25_000_000 or count > 100):
+            raise HTTPException(413, "Export up to 100 clips and 25 MB of audio at a time.")
         if size > 200_000_000:
             raise HTTPException(413, "Export up to 200 MB of takes at a time.")
         name = f"{i}.wav"
         length, filters = await asyncio.to_thread(prepare, root / name, data, clip, i)
         seconds = max(seconds, length)
+        if policy.hosted and seconds > 600:
+            raise HTTPException(413, "Export up to ten minutes at a time.")
         if seconds > 3600:
             raise HTTPException(413, "Export up to one hour at a time.")
         args.extend(["-f", "wav", "-i", name])

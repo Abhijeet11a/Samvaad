@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 
 from services.gateway import production, mix
 from services.sessions import Scope, current
+from services import policy
 
 router = APIRouter(prefix="/api")
 LIFETIME = 2 * 60 * 60
@@ -22,6 +23,7 @@ issued = deque()
 @dataclass
 class Session:
     scope: Scope
+    browser: str | None = None
     requests: deque = field(default_factory=deque)
     assisted: deque = field(default_factory=deque)
     busy: int = 0
@@ -47,11 +49,13 @@ def reject(code, detail):
 async def restrict(request: Request, call_next):
     path = request.url.path
     if request.method in ("POST", "DELETE"):
-        if request.headers.get("origin") != "http://127.0.0.1:5173":
+        if not policy.hosted and request.headers.get("origin") != "http://127.0.0.1:5173":
             return reject(403, "Open the local studio to continue.")
         size = request.headers.get("content-length", "0" if request.method == "DELETE" else "")
         limit = 4_000_000 if path.startswith(("/api/projects", "/api/exports/")) or path in {
             "/api/document", "/api/dictate", "/api/alternate", "/api/translate"} else 65000
+        if policy.hosted and path.startswith(("/api/projects", "/api/alternate")):
+            limit = 500_000
         if not size.isdigit() or len(size) > 7 or int(size) > limit or "transfer-encoding" in request.headers:
             return reject(413, "Request too large.")
     if request.method == "POST" and path == "/api/session":
@@ -63,6 +67,8 @@ async def restrict(request: Request, call_next):
             response = reject(401, "Session ended. Start a new session.")
             response.headers["WWW-Authenticate"] = "Bearer"
             return response
+        if policy.hosted and session.browser != request.state.browser_id:
+            return reject(403, "Open this project in the original browser.")
         deleting = path in {"/api/session", "/api/discard"}
         assisted = path in {"/api/analyze", "/api/write", "/api/document", "/api/dictate",
                             "/api/review", "/api/translate", "/api/verify"}
@@ -82,11 +88,14 @@ async def restrict(request: Request, call_next):
 
 
 @router.post("/session")
-async def start():
+async def start(request: Request):
+    if policy.hosted and sum(s.browser == request.state.browser_id for s in sessions.values()) >= 2:
+        raise HTTPException(429, "Close an unused Studio tab before starting another session.")
     if len(sessions) >= MAX_SESSIONS or not admit(issued, 45):
         raise HTTPException(429, "Session limit reached. Close unused sessions and try again shortly.")
     token = secrets.token_urlsafe(32)
-    sessions["Bearer " + token] = Session(Scope(uuid4(), monotonic() + LIFETIME))
+    sessions["Bearer " + token] = Session(Scope(uuid4(), monotonic() + LIFETIME),
+                                           getattr(request.state, "browser_id", None))
     return {"token": token}
 
 
@@ -131,4 +140,6 @@ async def lifespan(app):
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+        if policy.hosted:
+            await asyncio.gather(*(revoke(token) for token in list(sessions)))
         sessions.clear()

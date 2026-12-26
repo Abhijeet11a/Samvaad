@@ -30,31 +30,36 @@ const pages:Page[] = [
   {path:"/about",title:"About Samvaad",lead:"Samvaad means dialogue. The studio is built around the exchange between voices.",sections:[
     ["From page to performance","A pause before an answer can change a scene. Samvaad helps writers, educators and audio creators hear a script before deciding how to shape each moment."],
     ["Made for multilingual stories","Dialogue often moves between languages. Keep the words you wrote, review the suggested voices and listen closely to the way a character changes languages."],
-    ["An evolving preview","This release runs with local studio services and uses Sarvam for cloud AI tools. Output can miss context, rhythm and pronunciation. Review it before sharing."],
-    ["Help improve the studio","Use the project’s GitHub issues to report a problem with a short fictional example, browser version and steps to reproduce it. Leave out personal details, recordings and credentials."]
+    ["An evolving preview","Where enabled, Samvaad uses Sarvam for cloud AI tools. Output can miss context, rhythm and pronunciation. Review it before sharing."],
+    ["Help improve the studio","Choose Feedback on the composer where available. Mention your browser and include steps to reproduce a problem. Leave out scripts, recordings and credentials."]
   ]},
   {path:"/pricing",title:"Pricing",lead:"Samvaad is currently free to use. No paid plans have been introduced.",sections:[
-    ["What’s included","You can write, import and edit scripts, work with available voices and download finished audio in MP3 or WAV. There is no Samvaad sign-up or checkout in this preview."],
+    ["What’s included","Where enabled, the default offer is 500 guest words and 3,000 additional words per Google account. Check your free word balance in the composer. Sign in with Google for a separate account allowance. Neither allowance renews automatically. There is no checkout."],
+    ["What counts","New recordings and retakes count spoken words. Drafts, PDF imports, dictation, translation and verification count generated words. A line review costs one word. Direction requires words remaining and adds no separate word charge. A request can count even if cancelled, interrupted or too long to return. Listening to completed takes, editing text yourself and downloading a mix do not use words."],
     ["When tools are busy","Cloud features depend on service availability. If a tool is temporarily unavailable, save your text and try again later. Local text editing remains available."],
     ["Future changes","If plans change, we’ll update this page with what’s included and when the changes take effect."]
   ]},
-  {path:"/privacy",title:"Privacy policy",lead:"This preview runs without a login. Each tab starts a temporary studio session.",sections:[
-    ["Your session","The local server holds your scripts, cast, direction, job state and recordings temporarily. Projects and preferences are not saved in browser storage. Render jobs can use temporary files on this computer."],
+  {path:"/privacy",title:"Privacy policy",lead:"Your scripts and recordings belong to a temporary tab session. Signing in does not save a project.",sections:[
+    ["Your session","The browser-only preview keeps your writing in the tab. With Studio enabled, the server temporarily holds scripts, cast, direction, job state and recordings. Rendering can use temporary files. Keep your own copies."],
+    ["Google sign-in","Where available, Google confirms your identity and verified email. We use a keyed hash of your Google account ID to track the free allowance. We don’t store your Google password, email address or Google access tokens as part of sign-in."],
+    ["Cookies and limits","Secure, essential cookies identify a guest browser for up to 30 days and a signed-in session for up to 24 hours. We keep hashed session identifiers, usage totals and request identifiers on the server. A protected network identifier helps limit abuse. We do not fingerprint your device."],
+    ["Feedback","Your message, category and optional contact details are stored privately for 30 days with a guest or account identifier. Only the Samvaad team reviews feedback. Avoid including sensitive information."],
     ["What stays local","Typing, editing and reading TXT or Markdown files do not send those files to Sarvam. Recording a voice note uses the microphone after browser permission. You can listen before choosing transcription."],
     ["What goes to Sarvam","AI drafting, direction, language processing, synthesis, translation and review can send the relevant text, speaker context and directions. Document extraction sends the PDF. Transcription and verification send audio. Sarvam processes submitted content under its own terms. Avoid confidential or sensitive material."],
-    ["Retention and cancellation","Sessions expire after two hours. Reloading starts a fresh one. A local activity record retains request times. Cancelling stops further work where possible, but processing that already started may finish."],
+    ["Retention and cancellation","Studio projects expire after two hours and can disappear sooner if the server restarts. Reloading starts a fresh project session. Usage records persist to enforce free limits. Cancelling stops further work where possible, but processing that already started may finish."],
     ["Your choices","Use Data deletion to end the session early. Downloads and files shared with other apps remain under your control. External links open services with their own privacy policies. Never submit private content in a public issue."]
   ]},
   {path:"/terms",title:"Terms of use",lead:"Use Samvaad responsibly and review synthetic audio before you publish or share it.",sections:[
     ["Permission to use content","Only upload or record material you are entitled to process. Get permission for other people’s personal information and recordings. Make sure you can send the material to external AI services before using those tools."],
     ["Responsible use","Do not impersonate others deceptively, mislead listeners, harass people or distribute unlawful material. Respect privacy, copyright and applicable disclosure requirements for synthetic media."],
     ["Check your results","AI output can omit words, change meaning or mispronounce a name. You are responsible for reviewing your script, translations and audio and confirming you have the rights needed for your intended use."],
-    ["Availability and changes","This preview can change or become unavailable. Avoid attempts to bypass safeguards or disrupt other sessions. Keep your own copies of any files or text you need."],
+    ["Free use and availability","Guest and account word allowances are limited. They do not renew automatically. Do not create additional identities to bypass limits or disrupt other sessions. AI tools may become unavailable even if you have words left. Keep copies of your work."],
     ["Questions","Contact the project through GitHub issues for general questions. Use a fictional example in public reports and keep private information out of screenshots."]
   ]},
   {path:"/data-deletion",title:"Data deletion",lead:"End this temporary session and discard its scripts, cast and generated takes.",sections:[
     ["Before deleting","Download finished audio and copy any script you want to keep. Deleting a session cannot be undone. Work in another tab belongs to a separate session."],
-    ["Delete now","The button below asks the local studio to clear the current session. Allow running work to stop. A request already sent to Sarvam may still finish."],
+    ["Delete now","The button below clears the current studio session. A request already sent to Sarvam may still finish. This action leaves your sign-in and allowance unchanged."],
+    ["Delete your account","On the composer, choose Account and then Delete account. This removes your signed-in sessions and linked feedback. A pseudonymous usage record remains to enforce the lifetime allowance. Guest feedback expires separately after 30 days. Clear the studio session too if you use a shared device."],
     ["If you close the tab","The browser requests cleanup when you leave, but delivery can fail. Sessions expire after two hours and the server checks for expired data every 30 seconds. A forced shutdown can leave temporary render files."],
     ["What remains","This action does not delete downloaded files, shared copies, earlier local studio data, request timestamps or content already submitted to another service. Manage local copies on your device and contact the relevant service about its retention policy."]
   ]},

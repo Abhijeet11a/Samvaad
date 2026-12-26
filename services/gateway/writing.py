@@ -1,6 +1,7 @@
 """Draft a short script for review without creating or updating a project."""
 import json
 
+from services.meter import generated
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -20,6 +21,7 @@ class Brief(BaseModel):
 
 
 @router.post("/write")
+@generated("text")
 async def write(brief: Brief):
     if brief.language not in LANGUAGES:
         raise HTTPException(422, "Choose a supported language.")

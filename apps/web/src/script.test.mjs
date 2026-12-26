@@ -113,3 +113,37 @@ test("bulk submission stops on cancellation, timeouts and persistent backpressur
   let active=true
   await queueLines(["a"],8,()=>active,async()=>assert.fail(),async()=>assert.fail(),async()=>{active=false})
 })
+test("public studio starts one guest before parallel calls, protects the bearer and gives each POST a unique key", async t => {
+  const calls = []
+  globalThis.document = {querySelector:()=>({content:"public"})}
+  t.after(()=>{delete globalThis.document})
+  const {apiFetch} = await import("./session.ts?guest")
+  t.mock.method(globalThis,"fetch",async (path,options)=>{
+    calls.push({path,options})
+    if (path==="/api/account") return Response.json({signedIn:false,remaining:500,limit:500,accountLimit:3000})
+    if (path==="/api/session") return Response.json({token:"test"})
+    return Response.json({})
+  })
+  await Promise.all([apiFetch("/api/jobs",{method:"POST"}),apiFetch("/api/jobs",{method:"POST"})])
+  assert.deepEqual(calls.map(c=>c.path),["/api/account","/api/session","/api/jobs","/api/jobs"])
+  for(const {options} of calls) {
+    assert.equal(options.credentials,"same-origin")
+    assert.equal(options.redirect,"error")
+  }
+  const keys = calls.slice(1).map(c=>new Headers(c.options.headers).get("Idempotency-Key"))
+  assert.equal(new Set(keys).size,3)
+  assert.ok(keys.every(k=>k && k.length===36))
+})
+
+test("missing or malformed guest allowance blocks studio initialization",async t=>{
+  globalThis.document = {querySelector:()=>({content:"public"})}
+  t.after(()=>{delete globalThis.document})
+  const {apiFetch} = await import("./session.ts?invalid")
+  const calls = []
+  t.mock.method(globalThis,"fetch",async path=>{
+    calls.push(path)
+    return Response.json({signedIn:false,remaining:501,limit:500,accountLimit:3000})
+  })
+  await assert.rejects(apiFetch("/api/status"))
+  assert.deepEqual(calls,["/api/account"])
+})

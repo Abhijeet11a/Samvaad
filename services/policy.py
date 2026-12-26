@@ -17,6 +17,7 @@ MAX_LIVE_REQUESTS = 150
 
 # Only studio.py sets this inside a process bound to IPv4 loopback.
 loopback = False
+hosted = False
 EXHAUSTED = "Sarvam credits are exhausted. Completed recordings remain in this session."
 
 
@@ -34,17 +35,26 @@ def _limit():
 
 
 def remaining_requests():
+    if hosted:
+        from services import quota
+        return quota.remaining()
     limit = _limit()
     return _ledger(limit, False) if limit else None
 
 
 def reserve():
+    if hosted:
+        from services import quota
+        return quota.reserve()
     limit = _limit()
     return bool(limit and _ledger(limit, True))
 
 
 def exhausted():
-    if _limit() == float("inf"):
+    if hosted:
+        from services import quota
+        quota.exhausted()
+    elif _limit() == float("inf"):
         _ledger(float("inf"), False, stop=True)
     return EXHAUSTED
 

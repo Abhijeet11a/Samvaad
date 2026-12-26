@@ -4,11 +4,47 @@ let token = ""
 let dirty = false
 let discarded = false
 
+// The hosted entry point emits this marker only when its public API is enabled.
+// The server still authorizes every request independently.
+export const publicStudio = typeof document !== "undefined" &&
+  document.querySelector<HTMLMetaElement>('meta[name="samvaad-mode"]')?.content === "public"
+const credentials = publicStudio ? "same-origin" : "omit"
+export type Account = {signedIn:boolean, remaining:number, limit:number, accountLimit:number}
+let checking:Promise<Account>|undefined
+let initialized = false
+
+export async function accountRequest(path:"account"|"feedback"|"logout", method:"GET"|"DELETE"|"POST", data?:object) {
+  if (!publicStudio) throw Error("This service is unavailable in this preview.")
+  const headers = new Headers()
+  if (method === "POST") headers.set("Idempotency-Key",crypto.randomUUID())
+  if (data) headers.set("Content-Type","application/json")
+  const response = await fetch("/api/"+path,{method,headers,credentials,redirect:"error",cache:"no-store",
+    signal:AbortSignal.timeout(12000),body:data && JSON.stringify(data)})
+  const result = await response.json().catch(()=>null)
+  if (!response.ok || !result || (method!=="GET" && result.ok!==true)) {
+    throw Error(typeof result?.detail==="string" ? result.detail : "Could not complete this request. Please try again.")
+  }
+  return result
+}
+
+export function readAccount():Promise<Account> {
+  return checking ??= accountRequest("account","GET").then(data=>{
+    if (typeof data.signedIn !== "boolean" || !Number.isSafeInteger(data.remaining) ||
+        !Number.isSafeInteger(data.accountLimit) || data.accountLimit<1 || !Number.isSafeInteger(data.limit) || data.remaining<0 || data.remaining>data.limit) {
+      throw Error("Could not confirm your free allowance.")
+    }
+    initialized = true
+    return data
+  }).finally(()=>{checking=undefined})
+}
+
 export function markDirty(value: boolean) { dirty = value }
 
 async function start() {
+  if (publicStudio && !initialized) await readAccount()
   const response = await fetch("/api/session", {
-    method:"POST", credentials:"omit", cache:"no-store", signal:AbortSignal.timeout(8000)
+    method:"POST", credentials, redirect:"error", cache:"no-store", signal:AbortSignal.timeout(8000),
+    headers:publicStudio ? {"Idempotency-Key":crypto.randomUUID()} : undefined
   })
   if (!response.ok) throw Error("Could not start a session. Try again shortly.")
   const data = await response.json()
@@ -23,9 +59,16 @@ export async function apiFetch(path:string, options:RequestInit = {}) {
   if (discarded) throw Error("Session closed.")
   const headers = new Headers(options.headers)
   headers.set("Authorization", "Bearer " + key)
-  const response = await fetch(path, {...options, headers, credentials:"omit", cache:"no-store", redirect:"error"})
+  if (publicStudio && options.method==="POST") headers.set("Idempotency-Key",crypto.randomUUID())
+  const response = await fetch(path, {...options, headers, credentials, cache:"no-store", redirect:"error"})
   if (response.status === 401 && response.headers.get("WWW-Authenticate") === "Bearer") {
     throw Error("Session expired. Copy your script and reload to start again.")
+  }
+  if (publicStudio && response.headers.get("X-Samvaad-Quota")==="exceeded") {
+    const result = await response.clone().json().catch(()=>null)
+    if (typeof result?.detail==="string") {
+      window.dispatchEvent(new CustomEvent("samvaad-quota",{detail:result.detail}))
+    }
   }
   return response
 }
@@ -47,8 +90,8 @@ if (typeof window !== "undefined") {
   })
   window.addEventListener("pagehide", ()=>{
     discarded = true
-    if (token) void fetch("/api/discard", {method:"POST",keepalive:true,credentials:"omit",
-      headers:{Authorization:"Bearer " + token}}).catch(()=>{})
+    if (token) void fetch("/api/discard", {method:"POST",keepalive:true,credentials,redirect:"error",
+      headers:{Authorization:"Bearer " + token,...(publicStudio ? {"Idempotency-Key":crypto.randomUUID()} : {})}}).catch(()=>{})
     token = ""
     pending = undefined
   })

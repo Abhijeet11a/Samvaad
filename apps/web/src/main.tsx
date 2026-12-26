@@ -14,8 +14,10 @@ import "./style.css"
 import { ScriptTools, type Tool } from "./ScriptTools"
 import { toggleTheme } from "./landingMotion"
 import { Landing } from "./Landing"
-import { apiFetch, discardSession, markDirty } from "./session"
+import { apiFetch, discardSession, markDirty, publicStudio } from "./session"
+import { useAccount } from "./Account"
 
+const lockedPreview = !!import.meta.env.VITE_HOSTED_LOCKED && !publicStudio
 type Status = { sarvam:boolean }
 class CapacityError extends Error {}
 type Side = "cast" | "direction"
@@ -41,6 +43,7 @@ function Panel({name,compact,visible,close,children}:{
 }
 
 function Studio() {
+  const member = useAccount()
   const [title,setTitle] = useState("Untitled script")
   const [text,setText] = useState("")
   const [editing,setEditing] = useState(false)
@@ -143,14 +146,15 @@ function Studio() {
   },[])
 
   async function list() {
-    if (import.meta.env.VITE_HOSTED_LOCKED) return
+    if (lockedPreview) return
     try {
       await Promise.all([api<typeof projects>("projects").then(setProjects),api<Catalog>("catalog").then(setCatalog)])
     } catch (e) { setError((e as Error).message) }
   }
 
   async function refresh() {
-    if (import.meta.env.VITE_HOSTED_LOCKED) return
+    if (lockedPreview) return
+    void member.reload()
     try {
       const response = await apiFetch("/api/status",{signal:AbortSignal.timeout(6000)})
       if (!response.ok) throw Error()
@@ -222,7 +226,7 @@ function Studio() {
         const result = await response.json().catch(()=>null)
         if (!response.ok || !result) {
           const message = typeof result?.detail==="string" ? result.detail : "Analysis unavailable. Please retry."
-          if (response.status===409) throw new CapacityError(message)
+          if (response.status===409 || (publicStudio && [401,402,403,429,503].includes(response.status))) throw new CapacityError(message)
           throw Error(message)
         }
         return verifyAnalysis(result,text,mode)
@@ -270,7 +274,7 @@ function Studio() {
 
   async function removeSession() {
     if (!window.confirm("Delete all scripts, takes and pending work in this session? This cannot be undone.")) return
-    if (import.meta.env.VITE_HOSTED_LOCKED) { window.location.replace("/"); return }
+    if (lockedPreview) { markDirty(false); window.location.replace("/"); return }
     active.current?.abort()
     production.stop()
     setSaving(true)
@@ -319,7 +323,7 @@ function Studio() {
   const projectsMenu = !!projects.length && (path!=="/studio" || projects.length>1) && <Select disabled={locked} aria-label="Open project"
     value={path==="/studio" ? project?.id || "" : ""} onChange={id=>{if(id) void open(id)}}
     options={[{value:"",label:"Session scripts"},...projects.map(item=>({value:item.id,label:item.title}))]}/>
-  const tools = import.meta.env.VITE_HOSTED_LOCKED ? null : <>
+  const tools = lockedPreview ? null : <>
     <button type="button" disabled={locked} onClick={()=>setTool("Import script")}><FileUp/>Import</button>
     <button type="button" disabled={locked} onClick={()=>setTool("Dictate")}><Mic/>Dictate</button>
     {projectsMenu}
@@ -328,6 +332,7 @@ function Studio() {
   const close = ()=>setDrawer(undefined)
   const guidePage = !["/","/sample","/result","/studio"].includes(path)
   return <>
+    {member.modal}
     {guidePage && <InfoPage path={path} navigate={next=>next==="/" ? void home() : navigate(next)} onDelete={removeSession}/>}
     {project && path==="/result" ? <main className="result-page"><section className="result-card">
       <small><a className="home-link" href="/" onClick={e=>{e.preventDefault();void home()}}>Samvaad</a> · {project.lines.length} lines</small>
@@ -343,9 +348,11 @@ function Studio() {
       </>}
       {production.mixer.complete && <Export cache={rendered.current} initial={format} disabled={false} project={project.id} clips={production.mixer.exportClips}/>}
       <button className="outline" onClick={()=>navigate("/studio")}>Edit in studio</button>
+      {member.button}
       <button onClick={()=>void home()}>Back to composer</button>
     </section></main>
     : !project || path!=="/studio" ? <div hidden={guidePage} style={guidePage?{display:"none"}:{display:"contents"}}><Landing create={create} setCreate={setCreate} home={home} text={text} onText={value=>{setText(value);setError("")}}
+      lockedPreview={lockedPreview} account={member.account} accountButton={member.button} feedback={member.feedback}
       phase={phase} onSubmit={()=>analyze(true)} onEdit={()=>analyze()} busy={busy || saving} error={error} theme={theme} onTheme={()=>setLight(!light)}
       tools={tools} onDelete={removeSession} onCancel={()=>active.current?.abort()} live={live} refresh={refresh}
       format={format} onFormat={setFormat} navigate={navigate}
@@ -356,6 +363,7 @@ function Studio() {
         <a className="brand home-link" href="/" onClick={e=>{e.preventDefault();void home()}}><img src="/mark.svg" alt=""/>Samvaad</a>
         {projectsMenu}
         <div className="actions">
+          {member.button}
           <button disabled={locked} onClick={()=>replace("","Untitled script")}><FilePlus2/>New script</button>
           <button className="theme" aria-label={light ? "Use dark theme" : "Use light theme"} onClick={e=>toggleTheme(e,()=>setLight(!light))}>{light ? <Moon/> : <Sun/>}</button>
           <button aria-label="Delete session" title="Delete session" onClick={removeSession} disabled={saving}><Trash2/></button>
@@ -441,4 +449,10 @@ function Studio() {
   </>
 }
 
-createRoot(document.getElementById("root")!).render(<Studio/>)
+const signedIn = publicStudio && location.pathname==="/signed-in"
+createRoot(document.getElementById("root")!).render(signedIn ?
+  <main className="result-page"><section className="result-card">
+    <h1>Signed in</h1>
+    <p>Close this tab and return to your original Samvaad tab to continue with your script.</p>
+    <a className="home-link" href="/">Open a new studio</a>
+  </section></main> : <Studio/>)

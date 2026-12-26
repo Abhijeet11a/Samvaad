@@ -46,7 +46,7 @@ The React and TypeScript studio calls a FastAPI gateway. Separate services handl
 
 ## Temporary sessions
 
-Every reload or new tab starts fresh. No sign-in, cookies or saved browser preferences are required. The tab holds a random capability in memory. Project and voice services use separate in-memory SQLite databases for each session. Earlier private project databases and recordings stay untouched and inaccessible through this interface.
+Every reload starts a new temporary project. The loopback launcher requires no login. Configured hosted sessions use secure cookies and PostgreSQL for identity, quotas and private feedback. The tab holds a random capability in memory. Project and voice services use separate in-memory SQLite databases for each session. Earlier private project databases and recordings stay untouched and inaccessible through this interface.
 
 Copy your text and download audio before leaving. **Delete session** revokes access and requests immediate cleanup. Closing a tab makes a best-effort discard request. Access expires after two hours, with cleanup checks every 30 seconds. FFmpeg uses temporary files during rendering and delivery. A forced shutdown can leave files in the system temporary directory. The local request ledger retains attempt times.
 
@@ -58,7 +58,7 @@ Requirements are Python 3.11, Node.js 24 and pnpm 11.25.0. From the repository r
 
 Run `python -m pytest`, `pnpm --dir apps/web test` and `pnpm --dir apps/web build` to verify the checkout. [Development progress](docs/progress.md) records completed checks and limitations. [GitHub Actions](https://github.com/Abhijeet11a/Samvaad/actions) runs the automated checks on each push.
 
-## Current limits
+## Workstation limits
 
 This free preview runs on a trusted loopback workstation. Keep it off public networks. Preview access depends on available resources. Live speech has been checked in Hindi and English among eleven language options. The local allowance counts attempts across sessions. Provider charges can depend on duration, text length or page count, including requests already sent when you cancel.
 
@@ -70,8 +70,6 @@ This free preview runs on a trusted loopback workstation. Keep it off public net
 
 [Public read-only preview](https://abhijeet11a.github.io/Samvaad/) serves only the sample page from the gh-pages branch. The explicit Docker target `preview` serves the same file on port 8080. It has no API proxy and requires no secrets.
 
-For Render select Web Service, Docker, main, Free, repository root, Dockerfile path `./Dockerfile`, build context `.`, health check `/healthz` and manual deployment. Leave Docker Command, pre-deploy command and secrets empty. The final `production` target runs `python -m services.hosted` on Render's PORT (default 10000). One non-root worker serves the compiled app and assets. The app supports in-browser text and sample inspection only. Health returns `{"status":"ok","live":false}`. All /api requests are denied and private service modules stay dormant. No environment switch unlocks them.
+Render uses the final Docker stage and starts locked. [Set up the hosted gateway](docs/hosted.md) for Google sign-in, private feedback and durable PostgreSQL allowances. Guests start with 500 words. Google sign-in adds a separate lifetime allowance of 3,000 words. There are no paid plans or automatic renewals.
 
-The private integration target (`docker build --target studio -t samvaad-studio .`) packages the compiled web app and existing Python services for integration testing. Its default command binds only the gateway to loopback. It does not launch a public studio. Keep the local launcher on loopback.
-
-Before enabling generation on a host, configure a verified login and callback on the final HTTPS origin, enforce session ownership and rate limits before every API request, and reserve per-account and global spend atomically in a durable store across restarts. Verify prepaid-only funding and denial at exhaustion before providing private provider configuration. The local request counter is insufficient on ephemeral hosting.
+Keep the workstation launcher on loopback. Its local prepaid setting cannot enable hosted access.

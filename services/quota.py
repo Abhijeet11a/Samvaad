@@ -1,0 +1,202 @@
+"""Durable public allowances. A provider attempt is never refunded."""
+import hashlib
+import os
+import re
+import unicodedata
+
+from fastapi import HTTPException
+import psycopg
+
+UNAVAILABLE = "Generation is unavailable right now. Your script is unchanged."
+REPLAY = "This request has already been processed. Check your existing work."
+DEFAULTS = {"GUEST_WORDS": "500", "ACCOUNT_WORDS": "3000"}
+
+
+def connect():
+    """Application connections always verify the PostgreSQL server certificate."""
+    return psycopg.connect(os.environ["DATABASE_URL"], sslmode="verify-full",
+                           sslrootcert="system", gssencmode="disable",
+                           connect_timeout=5, options="-cstatement_timeout=5000")
+
+
+def word_count(text: str) -> int:
+    """Letter/number runs with combining marks and internal apostrophes.
+
+    Keep Indic conjuncts together. Count Han ideographs individually, since
+    unsegmented Han text would otherwise count as one word for an entire page.
+    """
+    text = unicodedata.normalize("NFKC", text)
+    count = 0
+    inside = False
+    for i, char in enumerate(text):
+        if "\u3400" <= char <= "\u9fff" or "\U00020000" <= char <= "\U000323af":
+            count += 1
+            inside = False
+        elif char.isalnum():
+            count += int(not inside)
+            inside = True
+        elif char in "\u200c\u200d" or unicodedata.category(char).startswith("M"):
+            continue
+        elif char in "'’" and i + 1 < len(text) and text[i + 1].isalnum():
+            continue
+        else:
+            inside = False
+    return count
+
+
+def _limit(name):
+    value = os.getenv(name, DEFAULTS.get(name, ""))
+    if not re.fullmatch(r"[1-9][0-9]{0,8}", value):
+        raise ValueError("Invalid allowance")
+    return int(value)
+
+
+def account_limit():
+    return _limit("ACCOUNT_WORDS")
+
+
+def ready() -> bool:
+    try:
+        for key in ("GUEST_WORDS", "ACCOUNT_WORDS", "GLOBAL_REQUEST_LIMIT"):
+            _limit(key)
+        with connect() as db:
+            db.execute("SELECT used, request_hash, held, created_at FROM word_usage "
+                       "JOIN word_requests USING (principal) LIMIT 0")
+            return db.execute("SELECT attempts, stopped FROM provider_budget WHERE singleton").fetchone() is not None
+    except (psycopg.Error, KeyError, ValueError):
+        return False
+
+
+def _available(db):
+    row = db.execute("SELECT attempts, stopped FROM provider_budget WHERE singleton").fetchone()
+    return max(0, _limit("GLOBAL_REQUEST_LIMIT") - row[0]) if row and not row[1] else 0
+
+
+def remaining() -> int:
+    try:
+        with connect() as db:
+            return _available(db)
+    except (psycopg.Error, KeyError, ValueError):
+        return 0
+
+
+def reserve() -> bool:
+    try:
+        limit = _limit("GLOBAL_REQUEST_LIMIT")
+        with connect() as db:
+            return db.execute("UPDATE provider_budget SET attempts = attempts + 1 "
+                              "WHERE singleton AND NOT stopped AND attempts < %s",
+                              (limit,)).rowcount == 1
+    except (psycopg.Error, KeyError, ValueError):
+        return False
+
+
+def exhausted() -> None:
+    try:
+        with connect() as db:
+            if db.execute("UPDATE provider_budget SET stopped = true WHERE singleton").rowcount != 1:
+                raise HTTPException(503, UNAVAILABLE)
+    except (psycopg.Error, KeyError, ValueError):
+        raise HTTPException(503, UNAVAILABLE) from None
+
+
+def _locked_usage(db, principal):
+    row = db.execute("SELECT used FROM word_usage WHERE principal = %s FOR UPDATE", (principal,)).fetchone()
+    if not row:
+        return 0
+    # Only unsettled tool output may be reclaimed after a crash. A late result
+    # cannot be delivered once its hold has closed. Keep the replay marker.
+    expired = db.execute("""SELECT held FROM word_requests WHERE principal = %s
+                            AND held IS NOT NULL AND created_at < now() - interval '15 minutes'""",
+                         (principal,)).fetchall()
+    if not expired:
+        return row[0]
+    used = row[0] - sum(amount for amount, in expired)
+    db.execute("""UPDATE word_requests SET held = NULL WHERE principal = %s
+                  AND held IS NOT NULL AND created_at < now() - interval '15 minutes'""", (principal,))
+    db.execute("UPDATE word_usage SET used = %s WHERE principal = %s", (used, principal))
+    return used
+
+
+def status(principal: str, signed_in: bool) -> tuple[int, int]:
+    try:
+        limit = _limit("ACCOUNT_WORDS" if signed_in else "GUEST_WORDS")
+        with connect() as db:
+            used = _locked_usage(db, principal)
+        return max(0, limit - used), limit
+    except (psycopg.Error, KeyError, ValueError):
+        raise HTTPException(503, UNAVAILABLE) from None
+
+
+def denied(signed_in):
+    message = ("This exceeds your remaining free words. Try a shorter selection." if signed_in
+               else "This exceeds your guest allowance. Sign in with Google for more free words.")
+    return HTTPException(402, message, headers={"X-Samvaad-Quota": "exceeded"})
+
+
+def _key(request_id):
+    if not request_id or len(request_id) > 512:
+        raise HTTPException(422, "A request identifier is required.")
+    return hashlib.sha256(request_id.encode()).digest()
+
+
+def _debit(principal, signed_in, request_id, amount, partial):
+    if type(amount) is not int or amount < 1:
+        raise HTTPException(422, "Choose text to generate.")
+    key = _key(request_id)
+    try:
+        limit = _limit("ACCOUNT_WORDS" if signed_in else "GUEST_WORDS")
+        with connect() as db:
+            if not _available(db):
+                raise HTTPException(503, UNAVAILABLE)
+            db.execute("INSERT INTO word_usage (principal) VALUES (%s) ON CONFLICT DO NOTHING",
+                       (principal,))
+            # Lock this principal before checking replay or remaining words.
+            used = _locked_usage(db, principal)
+            if db.execute("SELECT 1 FROM word_requests WHERE principal = %s AND request_hash = %s",
+                          (principal, key)).fetchone():
+                raise HTTPException(409, REPLAY)
+            if partial:
+                amount = min(amount, limit - used)
+            if amount <= 0 or used + amount > limit:
+                raise denied(signed_in)
+            db.execute("INSERT INTO word_requests (principal, request_hash, held) VALUES (%s,%s,%s)",
+                       (principal, key, amount if partial else None))
+            db.execute("UPDATE word_usage SET used = used + %s WHERE principal = %s",
+                       (amount, principal))
+            return amount
+    except (psycopg.Error, KeyError, ValueError):
+        raise HTTPException(503, UNAVAILABLE) from None
+
+
+def charge(principal: str, signed_in: bool, request_id: str, text: str, minimum: int = 1) -> None:
+    _debit(principal, signed_in, request_id, max(minimum, word_count(text)), False)
+
+
+def hold(principal: str, signed_in: bool, request_id: str, maximum: int) -> int:
+    """Reserve before requesting unknown-length provider output."""
+    return _debit(principal, signed_in, request_id, maximum, True)
+
+
+def settle(principal: str, signed_in: bool, request_id: str, text: str) -> None:
+    """Only return output after settlement. Empty text cancels a failed request."""
+    actual = max(1, word_count(text)) if text else 0
+    key = _key(request_id)
+    try:
+        with connect() as db:
+            db.execute("SELECT used FROM word_usage WHERE principal = %s FOR UPDATE", (principal,))
+            row = db.execute("SELECT held FROM word_requests WHERE principal = %s AND request_hash = %s",
+                             (principal, key)).fetchone()
+            if not row or row[0] is None:
+                raise HTTPException(409, REPLAY)
+            held = row[0]
+            db.execute("UPDATE word_requests SET held = NULL WHERE principal = %s AND request_hash = %s",
+                       (principal, key))
+            if actual < held:
+                db.execute("UPDATE word_usage SET used = used - %s WHERE principal = %s",
+                           (held - actual, principal))
+    except (psycopg.Error, KeyError, ValueError):
+        raise HTTPException(503, UNAVAILABLE) from None
+    # Finalize oversized outputs before rejecting to prevent double settlement.
+    if actual > held:
+        raise denied(signed_in)

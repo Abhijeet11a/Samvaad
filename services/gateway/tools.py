@@ -9,6 +9,8 @@ from uuid import UUID
 import wave
 
 import httpx
+from services.meter import generated, check_capacity
+from services.quota import word_count
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
@@ -59,15 +61,18 @@ class Translation(BaseModel):
 
 
 @router.post("/translate")
+@generated("translation")
 async def translate(data: Translation, request: Request):
     if (data.target not in LANGUAGES or len({line.id for line in data.lines}) != len(data.lines)
             or any(line.language not in LANGUAGES or not line.text.strip() for line in data.lines)
             or sum(len(line.text) for line in data.lines) > 10000):
         raise HTTPException(422, "Check dialogue, language and length before translating.")
     needed = sum(line.language != data.target for line in data.lines)
+    check_capacity(request, needed)
     if needed > (await asyncio.to_thread(remaining_requests) or 0):
         raise HTTPException(403, "Translation is unavailable for this selection. Try fewer lines or return later.")
     lines = []
+    translated = 0
     async with provider() as client:
         for line in data.lines:
             text = line.text
@@ -80,6 +85,9 @@ async def translate(data: Translation, request: Request):
                 text = result["translated_text"].strip()
                 if not text:
                     raise ValueError
+                translated += max(1, word_count(text))
+                needed -= 1
+                check_capacity(request, translated + needed)
             lines.append(dict(id=line.id, text=text, language=data.target))
     return {"lines": lines}
 
@@ -116,6 +124,7 @@ class Verification(BaseModel):
 
 
 @router.post("/verify")
+@generated("transcript")
 async def verify(data: Verification):
     take = next((job for job in await production.jobs(data.project)
                  if job["id"] == str(data.take) and job["state"] == "done"), None)
@@ -154,6 +163,7 @@ def reflow_document(text: str) -> str:
 
 
 @router.post("/document")
+@generated("text")
 async def document(request: Request):
     pdf = await request.body()
     if len(pdf) > 4_000_000:

@@ -7,6 +7,7 @@ from services.gateway.production import router
 from services.gateway import assistance, tools, mix, access, writing, languages
 
 import httpx
+from services.meter import generated
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
@@ -34,6 +35,7 @@ def status():
 
 
 @app.post("/api/analyze")
+@generated("direction")
 async def analyze(request: Request):
     try:
         data = await request.json()
@@ -55,6 +57,9 @@ async def analyze(request: Request):
         # Fresh generation only. Studio resumes missing takes without re-analysis.
         available = await asyncio.to_thread(remaining_requests)
         estimate = count + len(chunks)
+        from services import policy
+        if policy.hosted and (available or 0) < estimate:
+            raise HTTPException(503, "Generation is unavailable for this script. Try a shorter scene.")
         if available is not None and available < estimate:
             raise HTTPException(409, f"Estimated {estimate} requests for direction and speech. "
                                      f"{available} local attempts left. Nothing was sent. "
@@ -67,7 +72,8 @@ async def analyze(request: Request):
                     429: "AI direction is busy. Try again later.",
                     502: "AI direction did not return a complete, valid plan.",
                     504: "AI direction timed out."}
-        async with httpx.AsyncClient(timeout=75, trust_env=False, verify=tools.production.LOCAL_CONTEXT) as client:
+        async with httpx.AsyncClient(timeout=75, trust_env=False, verify=tools.production.LOCAL_CONTEXT,
+                                     **tools.production.internal(8001)) as client:
             for chunk in chunks:
                 if await request.is_disconnected():
                     raise HTTPException(409, "Analysis cancelled.")

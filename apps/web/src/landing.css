@@ -6,7 +6,7 @@
 .wordmark svg { width:32px; height:32px; stroke-width:2.4; color:var(--amber) }
 .wordmark span { font-size:16px; letter-spacing:0; color:var(--quiet); font-weight:500; border-left:1px solid var(--rim); padding-left:10px }
 .mast button,.below button,.foot button,.foot a { color:var(--quiet); font-size:13px; font-weight:600 }
-.mast button+button { border:1px solid var(--rim); border-radius:50%; padding:10px; margin-left:12px }
+.mast .theme-toggle { border:1px solid var(--rim); border-radius:50%; padding:10px; margin-left:12px }
 .intro { width:min(820px,calc(100% - 40px)); margin:auto; padding:44px 0 max(54px,8vh); text-align:center }
 .headline h1 { font:460 clamp(44px,5.2vw,76px)/1.06 "Newsreader Variable",Georgia,serif; letter-spacing:-.048em; text-wrap:balance }
 .headline em { color:var(--amber); font-style:italic }
@@ -59,7 +59,7 @@
   .mast .wordmark span {display:none}
   .wordmark {font-size:19px;gap:6px}
   .mast button {font-size:12px;padding:6px}
-  .mast button+button {margin-left:4px;width:38px}
+  .mast .theme-toggle {margin-left:4px;width:38px}
   .modes button {font-size:12px;padding:9px 10px;line-height:1.35}
   .writing-area {padding:20px 16px 12px}
   .writing-area textarea {font-size:18px}
@@ -72,7 +72,7 @@
   .modes {width:100%}
   .modes button {flex:1;padding:6px;min-height:44px;text-wrap:balance}
   .modes button svg {display:none}
-  .mast button:first-child svg {display:none}
+  .mast>div:not(:has(.account-toggle)) .language-toggle svg {display:none}
   .headline h1 {font-size:42px}
   .columns {column-gap:16px}
 }

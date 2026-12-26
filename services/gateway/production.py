@@ -22,17 +22,32 @@ AUDITIONS = dict(zip(LANGUAGES, [
 ], strict=True))
 
 
+def internal(port):
+    # In the hosted process no service listens on a network interface.
+    from services import policy
+    if not policy.hosted:
+        return {}
+    from services.director import main as director
+    from services.projects import main as projects
+    from services.voice import worker
+    return {"transport": httpx.ASGITransport(app={8001: director.app, 8002: projects.app,
+                                                  8003: worker.app}[port])}
+
+
 async def call(url, payload=None):
     if not url.endswith("/discard"):
         scope = current.get()
         scope.check()
         scope.services.add(str(httpx.URL(url).copy_with(path="", query=None)))
     try:
-        async with httpx.AsyncClient(trust_env=False, timeout=12, verify=LOCAL_CONTEXT) as client:
+        async with httpx.AsyncClient(trust_env=False, timeout=12, verify=LOCAL_CONTEXT,
+                                     **internal(httpx.URL(url).port)) as client:
             result = await client.request("GET" if payload is None else "POST", url,
                 headers=current.get().headers(), json=payload)
         if result.status_code >= 500:
             raise HTTPException(result.status_code, "Local service or storage unavailable.")
+        if result.status_code == 402 and result.headers.get("X-Samvaad-Quota") == "exceeded":
+            raise HTTPException(402, result.json()["detail"], headers={"X-Samvaad-Quota": "exceeded"})
         if result.status_code >= 400:
             message = result.json().get("detail")
             raise HTTPException(result.status_code, message if isinstance(message, str)

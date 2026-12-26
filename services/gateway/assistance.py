@@ -9,6 +9,8 @@ from imageio_ffmpeg import get_ffmpeg_exe
 from services.policy import remaining_requests
 from uuid import UUID
 
+from services.meter import generated, check_capacity
+from services.quota import word_count
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
@@ -31,6 +33,7 @@ QUESTIONS = {
 
 
 @router.post("/review")
+@generated("review")
 async def review(data: Review):
     project = await get_project(data.project)
     lines = project["lines"]
@@ -91,13 +94,21 @@ def clips(audio, mime):
 
 
 @router.post("/dictate")
+@generated("text")
 async def dictate(request: Request):
     audio = await request.body()
     mime = request.headers.get("content-type", "").split(";")[0]
     if not ((mime == "audio/webm" and audio.startswith(bytes.fromhex("1a45dfa3")))
             or (mime == "audio/mp4" and audio[4:8] == b"ftyp")):
         raise HTTPException(422, "Record a WebM or MP4 voice note.")
-    parts = await asyncio.to_thread(clips, audio, mime)
+    from services import policy
+    if policy.hosted:
+        from services.gateway import mix
+        async with mix.slots:
+            parts = await asyncio.to_thread(clips, audio, mime)
+    else:
+        parts = await asyncio.to_thread(clips, audio, mime)
+    check_capacity(request, len(parts))
     if (await asyncio.to_thread(remaining_requests) or 0) < len(parts):
         raise HTTPException(403, "Not enough requests left for this recording.")
     async with provider() as client:
@@ -111,6 +122,7 @@ async def dictate(request: Request):
             if result.get("degraded"):
                 raise HTTPException(502, "Dictate could not finish the note. Your script is unchanged.")
             words.append(result["text"].strip())
+            check_capacity(request, word_count(" ".join(words)) + len(parts) - len(words))
         text = " ".join(filter(None, words))
         if not text:
             raise HTTPException(422, "No speech detected.")

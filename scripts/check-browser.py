@@ -1,0 +1,88 @@
+"""Run after a hosted build with Chrome and Python Playwright. All traffic is synthetic."""
+from pathlib import Path
+from urllib.parse import urlsplit
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = Path(__file__).resolve().parents[1] / "apps/web/dist"
+ORIGIN = "https://studio.example"
+
+
+def check(page, width):
+    signed = False
+    sent = []
+
+    def respond(route):
+        nonlocal signed
+        url = route.request.url
+        if not url.startswith(ORIGIN + "/"):
+            return route.abort()
+        path = urlsplit(url).path
+        if path.startswith("/assets/") or path == "/mark.svg":
+            return route.fulfill(path=ROOT / path[1:])
+        if path in ("/", "/signed-in"):
+            html = (ROOT / "index.html").read_text(encoding="utf8")
+            return route.fulfill(content_type="text/html", body=html.replace(
+                "<head>", '<head><meta name="samvaad-mode" content="public">'))
+        if path == "/api/auth/google":
+            signed = True
+            return route.fulfill(status=303, headers={"location": ORIGIN + "/signed-in"})
+        if path == "/api/feedback":
+            sent.append(route.request.post_data_json)
+            return route.fulfill(json={"ok": True})
+        if path == "/api/logout":
+            signed = False
+            return route.fulfill(json={"ok": True})
+        if path == "/api/account":
+            return route.fulfill(json=dict(signedIn=signed, remaining=3000 if signed else 500,
+                                           limit=3000 if signed else 500, accountLimit=3000))
+        if path == "/api/analyze":
+            return route.fulfill(status=402, headers={"X-Samvaad-Quota": "exceeded"},
+                                 json={"detail":"Sign in for more words."})
+        return route.fulfill(json={"/api/session":{"token":"fixture"}, "/api/projects":[],
+                                  "/api/catalog":dict(voices=[], languages=["en-IN"], sounds=[], emotions=[]),
+                                  "/api/status":{"sarvam": True}}.get(path, {}))
+
+    page.context.route("**/*", respond)
+    page.set_default_timeout(6500)
+    errors = []
+    page.on("pageerror", errors.append)
+    page.goto(ORIGIN)
+    expect(page.get_by_text("500 free words left")).to_be_visible()
+    if width < 600:
+        page.locator(".theme-toggle").click()
+    page.get_by_label("Script", exact=True).fill("Keep these words")
+    page.get_by_role("button", name="Feedback", exact=True).click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_be_visible()
+    box = dialog.bounding_box()
+    assert 0 <= box["x"] and box["x"] + box["width"] <= width + 1
+
+    dialog.get_by_label("Message").fill("Private suggestion")
+    dialog.get_by_text("Send feedback").click()
+    expect(dialog.get_by_text("Thank you.", exact=False)).to_be_visible()
+    assert sent == [dict(category="idea", message="Private suggestion", contact="")]
+    page.keyboard.press("Escape")
+    page.get_by_role("button", name="Generate audio").first.click()
+    expect(dialog.get_by_text("Sign in for more words.")).to_be_visible()
+    with page.context.expect_page() as opened:
+        dialog.get_by_text("Sign in with Google").click()
+    opened.value.wait_for_url("**/signed-in")
+    opened.value.close()
+    page.bring_to_front()
+    expect(dialog.get_by_text("Sign out", exact=True)).to_be_visible(timeout=10000)
+    dialog.get_by_text("Sign out", exact=True).click()
+    expect(dialog.get_by_text("Signed out.")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.get_by_label("Script", exact=True)).to_have_value("Keep these words")
+    assert not errors, errors
+    print(width, "feedback, quota, sign-in, script, logout OK")
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chrome", headless=True)
+        for width in (1366, 390):
+            page = browser.new_page(viewport={"width":width, "height":844}, reduced_motion="reduce")
+            check(page, width)
+            page.context.close()
+        browser.close()

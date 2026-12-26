@@ -10,6 +10,15 @@ permissions:
 
 jobs:
   services:
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 3s --health-timeout 3s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:fixture@127.0.0.1:5432/postgres
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -39,7 +48,12 @@ jobs:
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
-      - run: pnpm build
+      - run: VITE_HOSTED_LOCKED=1 pnpm build
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: python -m pip install playwright==1.66.1
+      - run: python ../../scripts/check-browser.py
 
   containers:
     if: github.event_name == 'push'
@@ -70,3 +84,5 @@ jobs:
           for path in session analyze dictate projects; do
             test "$(curl -s -X POST -o /dev/null -w '%{http_code}' "$base/api/$path")" = 403
           done
+      - name: Exercise the configured gateway with isolated PostgreSQL under free-tier limits
+        run: bash scripts/check-hosted.sh

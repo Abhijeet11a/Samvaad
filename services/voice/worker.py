@@ -117,6 +117,12 @@ def submit(take: Take):
                 raise HTTPException(429, "Voice queue is full.")
             if full(db, 1):
                 raise HTTPException(507, "Audio storage is full.")
+            from services import policy
+            if policy.hosted:
+                from services import quota
+                from services.meter import actor
+                principal, signed = actor.get()
+                quota.charge(principal, signed, "speech:" + intent, take.text)
             job_id = str(uuid4())
             db.execute("""INSERT INTO jobs(id,project,line,intent,state,text,voice,language,
                 emotion,sound,pace,pitch,loudness) VALUES (:id,:project,:line,:intent,'queued',

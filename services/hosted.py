@@ -1,30 +1,129 @@
-"""Hosted web entry point. Never expose the anonymous workstation gateway."""
+"""Render entry point. A single process owns the temporary studio and its workers."""
+import asyncio
+from contextlib import AsyncExitStack, asynccontextmanager
+from ipaddress import ip_address
 import os
 from pathlib import Path
+import secrets
 
 import uvicorn
-from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from services import identity, meter, policy, quota
+from services.gateway import access, main, mix
+from services.projects import main as projects
+from services.voice import worker
+
 WEB = Path(__file__).resolve().parents[1] / "web"
+ACCOUNT = {"/api/account", "/api/auth/google", "/api/auth/callback", "/api/logout", "/api/feedback"}
+
+
+async def configured():
+    return (os.getenv("PUBLIC_STUDIO") == "enabled" and os.getenv("PREPAID_ONLY") == "confirmed"
+            and all(os.getenv(k, "").strip() for k in ("SARVAM_API_KEY", "SARVAM_TTS_MODEL", "DATABASE_URL"))
+            and await identity.ready() and await asyncio.to_thread(quota.ready))
+
+
+@asynccontextmanager
+async def lifespan(app):
+    async with AsyncExitStack() as stack:
+        if await configured():
+            # The hosted process never reads workstation allowances or .env files.
+            def temporary(module, name, value):
+                stack.callback(setattr, module, name, getattr(module, name))
+                setattr(module, name, value)
+
+            temporary(policy, "hosted", True)
+            if "SAMVAAD_SERVICE_TOKEN" in os.environ:
+                stack.callback(os.environ.__setitem__, "SAMVAAD_SERVICE_TOKEN", os.environ["SAMVAAD_SERVICE_TOKEN"])
+            else:
+                stack.callback(os.environ.pop, "SAMVAAD_SERVICE_TOKEN", None)
+            os.environ["SAMVAAD_SERVICE_TOKEN"] = secrets.token_urlsafe()
+            temporary(worker, "SESSION_AUDIO", 24 << 20)
+            temporary(worker, "MAX_AUDIO", 60 << 20)
+            temporary(worker, "MAX_TAKE", 6 << 20)
+            temporary(access, "MAX_SESSIONS", 6)
+            temporary(mix, "slots", asyncio.Semaphore(1))
+            await stack.enter_async_context(projects.lifespan(app))
+            await stack.enter_async_context(worker.lifespan(app))
+            app.state.live = True
+        try:
+            yield
+        finally:
+            app.state.live = False
+
+
+async def studio(request, call_next):
+    principal = await identity.authenticate(request)
+    token = meter.actor.set(principal)
+    key = meter.operation.set(request.headers.get("idempotency-key", ""))
+    try:
+        return await access.restrict(request, call_next)
+    finally:
+        meter.actor.reset(token)
+        meter.operation.reset(key)
 
 
 def create_app(web: Path):
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None,
+                  redirect_slashes=False)
+    app.state.live = False
+    app.include_router(identity.router)
+    app.include_router(main.app.router)
+    app.add_exception_handler(RequestValidationError, main.invalid)
 
     @app.middleware("http")
     async def boundary(request: Request, call_next):
-        # No configuration flag can substitute for verified identity and durable
-        # spend reservations. Keep all internal services dormant while locked.
-        if request.url.path.lstrip("/").split("/", 1)[0].lower() == "api":
-            return JSONResponse({"detail": "Hosted studio access is disabled."}, 403,
-                                headers={"Cache-Control": "no-store"})
-        return await call_next(request)
+        path = request.url.path
+        if path.lstrip("/").split("/", 1)[0].lower() != "api":
+            return await call_next(request)
+        if not app.state.live or not path.startswith("/api/"):
+            return access.reject(403, "Hosted studio access is disabled.")
+        origin = os.environ["PUBLIC_ORIGIN"]
+        if any(len(request.headers.getlist(name)) > 1 for name in
+               ("origin", "host", "x-forwarded-for", "x-forwarded-proto", "content-length")):
+            return access.reject(400, "Ambiguous headers.")
+        if "https://" + request.headers.get("host", "") != origin:
+            return access.reject(403, "Invalid host.")
+        # Render terminates TLS. Trust only the nearest hop appended by the edge.
+        if request.url.scheme != "https":
+            proto = request.headers.get("x-forwarded-proto", "").split(",")[-1].strip()
+            try:
+                ip = ip_address(request.headers.get("x-forwarded-for", "").split(",")[-1].strip())
+            except ValueError:
+                return access.reject(403, "Secure connection required.")
+            if proto != "https":
+                return access.reject(403, "Secure connection required.")
+            request.scope["client"] = (str(ip), 0)
+        if request.method != "GET":
+            if request.method not in {"POST", "DELETE"} or request.headers.get("origin") != origin:
+                return access.reject(403, "Use the original Samvaad tab.")
+            if path in ACCOUNT:
+                length = request.headers.get("content-length", "0")
+                if (not length.isdigit() or len(length) > 5 or int(length) > 16000
+                        or "transfer-encoding" in request.headers):
+                    return access.reject(413, "Request too large.")
+        try:
+            if path in ACCOUNT:
+                response = await call_next(request)
+            else:
+                response = await studio(request, call_next)
+        except HTTPException as exc:
+            return access.reject(exc.status_code, exc.detail)
+        except Exception:
+            # Never return or log provider payloads, credentials or database exceptions.
+            return access.reject(503, "Service unavailable. Please try again later.")
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
 
     @app.get("/healthz")
     async def health():
-        return {"status": "ok", "live": False}
+        return {"status": "ok", "live": app.state.live}
 
     app.mount("/assets", StaticFiles(directory=web / "assets"))
 
@@ -37,11 +136,16 @@ def create_app(web: Path):
     async def frontend(page: str = ""):
         if "." in page:
             return JSONResponse({"detail": "Not found"}, 404)
-        return FileResponse(web / "index.html", headers={
+        html = (web / "index.html").read_text(encoding="utf8")
+        if app.state.live:
+            html = html.replace("<head>", '<head><meta name="samvaad-mode" content="public">', 1)
+        return HTMLResponse(html, headers={
             "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; "
-                                       "frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
-            "Permissions-Policy": "microphone=(), camera=()",
+                                       "media-src 'self' blob:; frame-ancestors 'none'; "
+                                       "object-src 'none'; base-uri 'none'",
+            "Referrer-Policy": "no-referrer",
+            "Permissions-Policy": "microphone=(self), camera=()" if app.state.live else "microphone=(), camera=()",
         })
 
     return app

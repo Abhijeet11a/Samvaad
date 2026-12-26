@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState, type ReactNode} from "react"
 import {ArrowRight, ArrowUpRight, AudioLines, BookOpen, FileText, Languages, Moon, Sparkles, Sun, X} from "lucide-react"
-import {apiFetch, markDirty} from "./session"
+import {apiFetch, markDirty, type Account} from "./session"
 import { Select } from "./Select"
 import { pagePaths } from "./InfoPage"
 import {limit} from "./script"
@@ -9,6 +9,7 @@ import {toggleTheme, useLandingMotion} from "./landingMotion"
 import "./landing.css"
 
 type Props = {
+  lockedPreview:boolean, account?:Account, accountButton:ReactNode, feedback:ReactNode,
   create:boolean, setCreate:(value:boolean)=>void, home:()=>void, phase:string, text:string, onText:(text:string)=>void, onSubmit:()=>void, busy:boolean, error:string,
   theme:"light"|"dark", onTheme:()=>void, tools:ReactNode, onDelete:()=>void, onCancel:()=>void,
   live:boolean, refresh:()=>void, languages:string[], onSample:(text:string)=>void,
@@ -46,7 +47,7 @@ export function Landing(p:Props) {
   useLandingMotion(root,create,info)
   useEffect(()=>{ if (info) dialog.current?.showModal() },[info])
   useEffect(()=>()=>request.current?.abort(),[])
-  const hosted = !!import.meta.env.VITE_HOSTED_LOCKED
+  const hosted = p.lockedPreview
   const pending = writing || p.busy
   const value = create ? draft ?? form.idea : p.text
   const max = create && draft===undefined ? 2000 : limit
@@ -87,8 +88,10 @@ export function Landing(p:Props) {
   return <div className="welcome" ref={root}>
     <div className="opening">
       <div className="mast"><Wordmark home={p.home}/><div>
-        <button onClick={()=>setInfo("Languages")}><Languages/>{p.languages.length || 11} languages</button>
-        <button aria-label={"Switch to "+(p.theme==="light"?"dark":"light")+" mode"} onClick={e=>toggleTheme(e,p.onTheme)}>{p.theme==="light"?<Moon/>:<Sun/>}</button>
+        <button className="language-toggle" aria-label={(p.languages.length || 11)+" languages"} onClick={()=>setInfo("Languages")}><Languages/><span>{p.languages.length || 11} languages</span></button>
+        {p.feedback}
+        {p.accountButton}
+        <button className="theme-toggle" aria-label={"Switch to "+(p.theme==="light"?"dark":"light")+" mode"} onClick={e=>toggleTheme(e,p.onTheme)}>{p.theme==="light"?<Moon/>:<Sun/>}</button>
       </div></div>
       <div className="intro" role="main">
         <div className="headline"><h1>Give your script a <em>voice.</em></h1>
@@ -120,6 +123,10 @@ export function Landing(p:Props) {
                 <input autoComplete="off" maxLength={i?400:80} placeholder={["Mystery","Two friends","Quiet, intimate"][i]} disabled={pending} value={form[key]}
                   onChange={e=>{markDirty(true);setForm({...form,[key]:e.target.value})}}/></label>)}
             </div>}
+            {p.account && <div className="word-balance">
+              <span>{p.account.remaining.toLocaleString()} free {p.account.remaining===1?"word":"words"} left</span>
+              {p.account.remaining===0 && !p.account.signedIn && <span>Sign in with Google for a separate allowance.</span>}
+            </div>}
             <div className="meta"><span>{hosted ? "Browser-only preview. Sign-in and audio generation are unavailable." : generating ? (p.live?"Drafting sends this brief to Sarvam.":"AI writing unavailable. Try again later.") :
               !create && (p.live ? "Generating sends script and direction to Sarvam for AI processing." :
                 "Audio generation unavailable. You can still edit in the studio.")}</span>
@@ -138,6 +145,8 @@ export function Landing(p:Props) {
           </div>
         </div>
         <div className="below">
+          {new URLSearchParams(location.search).get("signIn")==="failed" && !p.account?.signedIn &&
+            <p role="alert">Sign-in didn’t finish. Return to your original tab to try again.</p>}
           {(problem || p.error) && <p role="alert">{problem || p.error}</p>}
           <div>{!create && <button disabled={pending} onClick={()=>replace(sample)}><BookOpen/>Try a sample</button>}{!hosted && !create && !!p.text.trim() && <button disabled={pending} onClick={p.onEdit}>Edit in studio</button>}</div>
         </div>
