@@ -143,3 +143,37 @@ def test_parallel_exports_scope_same_id_and_cancel_queued(studio, monkeypatch):
                                  input=result.content, capture_output=True, check=True)
         assert len(decoded.stdout) >= 19200
         assert not mix.active
+
+@pytest.mark.parametrize("fmt", ["wav", "mp3"])
+def test_opening_burst_survives_export_and_overlap(studio, monkeypatch, fmt):
+    """A short first syllable at sample zero must survive an unfaded mix."""
+    import math
+    import struct
+
+    client, url = studio
+    buf = io.BytesIO()
+    samples = [int(12000 * math.cos(2 * math.pi * 440 * i / 24000))
+               if i < 960 or i >= 3600 else 0 for i in range(7200)]
+    with wave.open(buf, "wb") as wav:
+        wav.setparams((1, 2, 24000, 0, "NONE", ""))
+        wav.writeframes(struct.pack("<7200h", *samples))
+
+    async def audio(key):
+        return mix.production.Response(buf.getvalue())
+
+    monkeypatch.setattr(mix.production, "audio", audio)
+    first = dict(clip, start=0, volume=1, fade=0)
+    result = client.post(url, json=dict(payload, format=fmt, clips=[first, dict(first, start=200, volume=.25)]))
+    assert result.status_code == 200
+    if fmt == "wav":
+        with wave.open(io.BytesIO(result.content)) as wav:
+            assert wav.readframes(960) == struct.pack("<960h", *samples[:960])
+    else:
+
+        decoded = subprocess.run([mix.get_ffmpeg_exe(), "-v", "error", "-i", "-", "-f", "s16le", "-"],
+                                 input=result.content, capture_output=True, check=True)
+        pcm = [s[0] for s in struct.iter_unpack("<h", decoded.stdout)]
+        onset = next(i for i, sample in enumerate(pcm) if abs(sample) > 3000)
+        assert onset < 1200
+        assert sum(abs(x) for x in pcm[onset:onset+900]) > 5_000_000
+        assert max(map(abs, pcm[onset+1200:onset+2300])) < 1000

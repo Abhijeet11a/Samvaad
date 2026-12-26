@@ -48,3 +48,11 @@ export function peaks(samples:Float32Array) {
   }
   return {columns,path}
 }
+
+// Set the playback clock after resume, including when a device starts slowly.
+export function playbackOrigin(now:number,baseLatency:number) {
+  return now + Math.max(.15,baseLatency*2)
+}
+export function playbackWindow(origin:number,startMs:number,seekMs:number) {
+  return {begin:origin+Math.max(0,startMs-seekMs)/1000,offset:Math.max(0,seekMs-startMs)/1000}
+}

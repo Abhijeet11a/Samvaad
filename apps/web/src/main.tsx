@@ -1,10 +1,13 @@
+import { Select } from "./Select"
+import { InfoPage } from "./InfoPage"
+import { Export } from "./mixer"
 import { leaveComposer, useLineMotion, useReveal, useWorkspaceMotion } from "./motion"
 import { useProduction } from "./playback"
 import { AddCharacter, Controls } from "./controls"
-import { api, limit, readScript, speechRange, verifyAnalysis, voiceLabel, type Catalog, type Mode, type Project } from "./script"
+import { api, limit, speechRange, verifyAnalysis, voiceLabel, type Catalog, type Mode, type Project } from "./script"
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
-import { Check, ChevronDown, CircleAlert, FilePlus2, FileUp, Mic, Moon, PanelRightClose, Pencil, ScanText, SlidersHorizontal, Sun, Trash2, UsersRound, X } from "lucide-react"
+import { Check, CircleAlert, FilePlus2, FileUp, Mic, Moon, PanelRightClose, Pencil, ScanText, SlidersHorizontal, Sun, Trash2, UsersRound, X } from "lucide-react"
 import "@fontsource-variable/manrope/index.css"
 import "@fontsource-variable/newsreader/index.css"
 import "./style.css"
@@ -14,7 +17,7 @@ import { Landing } from "./Landing"
 import { apiFetch, discardSession, markDirty } from "./session"
 import { version } from "./version"
 
-type Status = { remaining:number|null, sarvam:boolean }
+type Status = { sarvam:boolean }
 type Side = "cast" | "direction"
 const number = (n:number) => String(n+1).padStart(2,"0")
 
@@ -42,11 +45,25 @@ function Studio() {
   const [text,setText] = useState("")
   const [editing,setEditing] = useState(false)
   const [index,setIndex] = useState(0)
-  const [mode,setMode] = useState<Mode>("local")
+  const [format,setFormat] = useState<"wav"|"mp3">("mp3")
+  const [path,setPath] = useState(()=>["/sample","/result","/studio"].includes(location.pathname) ? "/" : location.pathname)
+  const [notice,setNotice] = useState("")
+  const [phase,setPhase] = useState("")
+  const rendered = useRef(new Map<string,File>())
+  const sample = useRef({before:"",after:""})
+  function navigate(next:string) {
+    production.stop()
+    if (busy && next!=="/result" && next!=="/studio") active.current?.abort()
+    if (path==="/result" && next!=="/studio" && production.working) void production.cancelAll()
+    setTool(undefined)
+    setDrawer(undefined)
+    if(location.pathname!==next) history.pushState(null,"",next)
+    setPath(next)
+    window.scrollTo(0,0)
+  }
   const [status,setStatus] = useState<Status>()
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState("")
-  const file = useRef<HTMLInputElement>(null)
   const editor = useRef<HTMLTextAreaElement>(null)
   const active = useRef<AbortController|null>(null)
   const [project,setProject] = useState<Project>()
@@ -63,7 +80,7 @@ function Studio() {
   const [collapsed,setCollapsed] = useState(false)
   const [compact,setCompact] = useState(()=>window.matchMedia("(max-width: 1090px)").matches)
   const workspace = useRef<HTMLDivElement>(null)
-  const production = useProduction(project,!!status?.sarvam,dirty || saving || editing,follow,refresh,status?.remaining)
+  const production = useProduction(project,!!status?.sarvam,dirty || saving || editing,follow,refresh,dirty && !saving && !editing && title.trim() ? ()=>save() : undefined)
   const studioRef = useLineMotion(editing ? null : project?.lines[index]?.id)
   useWorkspaceMotion(workspace,project?.id)
   const live = !!status?.sarvam
@@ -73,6 +90,32 @@ function Studio() {
   const changed = dirty || (editing && text!==project?.text)
   const theme = light ? "light" : "dark"
 
+  useEffect(()=>{
+    if (!project && ["/sample","/studio","/result"].includes(location.pathname) && path==="/") history.replaceState(null,"","/")
+    function back() {
+      if ((changed || busy) && !window.confirm("Leave this view? Unsaved changes may be lost.")) {
+        history.pushState(null,"",path)
+        return
+      }
+      active.current?.abort()
+      if (changed && path==="/studio" && project) {
+        setEditing(false)
+        setDirty(false)
+        setText(project.text)
+        void api<Project>("projects/"+encodeURIComponent(project.id)).then(restored=>{
+          setProject(restored)
+          setTitle(restored.title)
+        }).catch(()=>setError("Could not restore saved changes."))
+      }
+      if (path==="/studio" && production.working) void production.cancelAll()
+      const next = location.pathname
+      if (path==="/sample" && next==="/") { sample.current.after=text;setText(sample.current.before) }
+      if (path==="/" && next==="/sample") { sample.current.before=text;setText(sample.current.after) }
+      navigate(next)
+    }
+    window.addEventListener("popstate",back)
+    return ()=>window.removeEventListener("popstate",back)
+  })
   useLayoutEffect(()=>{document.documentElement.dataset.theme = theme},[theme])
   useEffect(()=>{markDirty(!!text || !!project || !!projects.length)},[text,project,projects.length])
   useEffect(()=>{
@@ -96,13 +139,13 @@ function Studio() {
       if (!response.ok) throw Error()
       const data:Status = await response.json()
       setStatus(data)
-      if (!data.sarvam) setMode("local")
-    } catch { setStatus(undefined);setMode("local") }
+    } catch { setStatus(undefined) }
   }
 
-  function present(value:Project) {
+  function present(value:Project,route="/studio") {
     production.stop()
     setProject(value)
+    navigate(route)
     setText(value.text)
     setTitle(value.title)
     setEditing(false)
@@ -110,12 +153,11 @@ function Studio() {
     setIndex(Math.max(0,value.lines.findIndex(l=>l.kind==="dialogue")))
     setDrawer(undefined)
     focus("")
-    setMode("local")
     setError("")
   }
 
   function canLeave() {
-    return !(changed || (!project && text)) || window.confirm("Leave this script? Unsaved edits will be lost.")
+    return !(changed || (path!=="/studio" && text && text!==project?.text)) || window.confirm("Leave this script? Unsaved edits will be lost.")
   }
 
   async function open(id:string) {
@@ -128,61 +170,74 @@ function Studio() {
     finally {setSaving(false);setLoading(false)}
   }
 
-  async function save() {
-    if (!project || !title.trim()) return
+  async function save(valueToSave=project) {
+    if (!valueToSave || !title.trim()) return false
     setSaving(true)
     setError("")
     try {
-      const value = await api<Project>("projects/"+encodeURIComponent(project.id),{...project,title:title.trim()})
+      const value = await api<Project>("projects/"+encodeURIComponent(valueToSave.id),{...valueToSave,title:title.trim()})
       setProject(value)
       setTitle(value.title)
       setDirty(false)
       void list()
-    } catch (e) {setError((e as Error).message)}
+      return true
+    } catch (e) {setError((e as Error).message);return false}
     finally {setSaving(false)}
   }
 
-  async function analyze() {
+  async function analyze(generate=false) {
     if (locked || !text.trim() || length>limit) return
-    if (project && !window.confirm("Analyze and save this script? Line assignments and take choices may change.")) return
+    const previous = path==="/studio" ? project : undefined
+    if (previous && !window.confirm("Analyze and save this script? Line assignments and take choices may change.")) return
     production.stop()
     const controller = active.current = new AbortController()
     setBusy(true)
     setError("")
     try {
-      const response = await apiFetch("/api/analyze",{
-        method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({text,mode}),
-        signal:AbortSignal.any([controller.signal,AbortSignal.timeout(100000)])
-      })
-      const result = await response.json().catch(()=>null)
-      if (!response.ok || !result) throw Error(typeof result?.detail==="string" ? result.detail : "Analysis unavailable. Please retry.")
-      controller.signal.throwIfAborted()
-      const verified = verifyAnalysis(result,text,mode)
+      setNotice("")
+      setPhase("Analyzing your script…")
+      async function direct(mode:Mode) {
+        const response = await apiFetch("/api/analyze",{
+          method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({text,mode}),
+          signal:AbortSignal.any([controller.signal,AbortSignal.timeout(100000)])
+        })
+        const result = await response.json().catch(()=>null)
+        if (!response.ok || !result) throw Error("Analysis unavailable. Please retry.")
+        return verifyAnalysis(result,text,mode)
+      }
+      const verified = generate && live ? await direct("sarvam").catch(()=>{
+        controller.signal.throwIfAborted()
+        setNotice("AI direction unavailable. Using local script cues.")
+        return direct("local")
+      }) : await direct("local")
+      if ("language_fallback" in verified) setNotice("Language assistance unavailable. Using local pronunciation cues.")
+      setPhase("Casting voices…")
       const value = await api<Project>("projects",{
-        id:project?.id,revision:project?.revision,title:title.trim(),text,...verified
+        automatic:true,id:previous?.id,revision:previous?.revision,title:title.trim(),text,...verified
       },controller.signal)
       controller.signal.throwIfAborted()
-      if (!project) await leaveComposer(controller.signal)
+      if (!previous) await leaveComposer(controller.signal)
       controller.signal.throwIfAborted()
-      present(value)
+      present(value,generate ? "/result" : "/studio")
+      if (generate) production.prepare("result")
       void list()
     } catch (e) {
       if (!controller.signal.aborted) setError(e instanceof TypeError ? "Cannot reach the studio. Try again." : (e as Error).message)
     } finally {
       setBusy(false)
       active.current = null
-      if (mode==="sarvam") { setMode("local");void refresh() }
+      void refresh()
     }
   }
 
   function replace(value:string,name:string) {
     if (!canLeave()) return false
     production.stop()
+    navigate("/")
     setProject(undefined)
     setText(value)
     setTitle(name.trim().slice(0,80) || "Untitled script")
-    setMode("local")
     setDirty(false)
     setEditing(false)
     setError("")
@@ -233,29 +288,48 @@ function Studio() {
   }
 
   const controls = project && line && !editing && {
-    project,catalog,production,index,focused,
+    project,catalog,production,index,focused,confirm:(value:Project)=>void save(value),
     focus:(id:string)=>{focus(id);if (id) showDirection()},
     change:(value:Project)=>{production.stop();setProject(value);setDirty(true);setError("")}
   }
-  const projectsMenu = !!projects.length && (!project || projects.length>1) && <select className="projects" disabled={locked} aria-label="Open project" value={project?.id || ""} onChange={e=>void open(e.target.value)}>
-    <option value="" disabled>Session scripts</option>
-    {projects.map(item=><option key={item.id} value={item.id}>{item.title}</option>)}
-  </select>
+  const projectsMenu = !!projects.length && (path!=="/studio" || projects.length>1) && <Select disabled={locked} aria-label="Open project"
+    value={path==="/studio" ? project?.id || "" : ""} onChange={id=>{if(id) void open(id)}}
+    options={[{value:"",label:"Session scripts"},...projects.map(item=>({value:item.id,label:item.title}))]}/>
   const tools = <>
     <button type="button" disabled={locked} onClick={()=>setTool("Import script")}><FileUp/>Import</button>
     <button type="button" disabled={locked} onClick={()=>setTool("Dictate")}><Mic/>Dictate</button>
     {projectsMenu}
   </>
-  const saveButton = dirty && <button className="primary press" disabled={locked || !title.trim()} onClick={save}>{saving ? "Saving…" : "Save changes"}</button>
+  const saveButton = dirty && <button className="primary press" disabled={locked || !title.trim()} onClick={()=>save()}>{saving ? "Saving…" : "Save changes"}</button>
   const close = ()=>setDrawer(undefined)
+  const guidePage = !["/","/sample","/result","/studio"].includes(path)
   return <>
-    {!project ? <Landing text={text} onText={value=>{setText(value);setError("")}}
-      onSubmit={analyze} busy={busy || saving} error={error} theme={theme} onTheme={()=>setLight(!light)}
+    {guidePage && <InfoPage path={path} navigate={navigate} onDelete={removeSession}/>}
+    {project && path==="/result" ? <main className="result-page"><section className="result-card">
+      <small>Samvaad · {project.lines.length} lines</small>
+      <h1>{production.mixer.complete ? "Your story is ready" : production.working ? "Rendering voices…" : "Your story"}</h1>
+      {notice && <p role="status">{notice}</p>}
+      {!production.mixer.complete && <>
+        <progress aria-label="Rendering voices" max={project.lines.length} value={production.ready}/>
+        <p role="status">{production.ready} of {project.lines.length} lines ready</p>
+        {production.working ? <button onClick={production.cancelAll}>Cancel</button> :
+          production.mixer.error ? <button onClick={production.mixer.retry}>Retry loading audio</button> :
+          production.ready<project.lines.length && <button onClick={()=>{void refresh();production.prepare("result")}}>Retry unfinished lines</button>}
+        {production.error && <p role="alert">{production.error}</p>}
+      </>}
+      {production.mixer.complete && <Export cache={rendered.current} initial={format} disabled={false} project={project.id} clips={production.mixer.exportClips}/>}
+      <button className="outline" onClick={()=>navigate("/studio")}>Edit in studio</button>
+      <button onClick={()=>navigate("/")}>Back to composer</button>
+    </section></main>
+    : !project || path!=="/studio" ? <div hidden={guidePage} style={guidePage?{display:"none"}:{display:"contents"}}><Landing text={text} onText={value=>{setText(value);setError("")}}
+      phase={phase} onSubmit={()=>analyze(true)} onEdit={()=>analyze()} busy={busy || saving} error={error} theme={theme} onTheme={()=>setLight(!light)}
       tools={tools} onDelete={removeSession} onCancel={()=>active.current?.abort()} live={live} refresh={refresh}
-      mode={mode} onMode={setMode} languages={catalog.languages} remaining={status?.remaining}/>
+      format={format} onFormat={setFormat} navigate={navigate}
+      onSample={value=>{if(path!=="/sample") sample.current={before:text,after:value};setText(value);navigate("/sample")}}
+      languages={catalog.languages}/></div>
     : <div className="workspace" ref={workspace}>
       <header>
-        <div className="brand"><img src="/mark.svg" alt=""/>Samvaad <small>{version}</small></div>
+        <div className="brand"><img src="/mark.svg" alt=""/>Samvaad <button onClick={()=>navigate("/releases")}>{version}</button></div>
         {projectsMenu}
         <div className="actions">
           <button disabled={locked} onClick={()=>replace("","Untitled script")}><FilePlus2/>New script</button>
@@ -275,7 +349,7 @@ function Studio() {
             </div>}
           </div>
           {guide && !editing && <div className="guide">
-            <span>Select a line, choose a voice in Direction, then generate a take. Download your mix before leaving.</span>
+            <span>Play story prepares missing lines with Sarvam. Select a line to adjust its delivery. Download before leaving.</span>
             <button aria-label="Dismiss guide" onClick={()=>setGuide(false)}><X/></button>
           </div>}
           {loading || busy ? <div className="loading-lines" aria-label="Loading script" role="status">
@@ -295,16 +369,12 @@ function Studio() {
           <footer>
             {error && <p role="alert"><CircleAlert/>{error}<button onClick={()=>{setError("");void refresh();void list()}}>Refresh</button></p>}
             {length>limit && <p role="alert">Shorten your script to 10,000 characters.</p>}
-            {mode==="sarvam" && <p>This sends your script to Sarvam and uses credits. Up to 40 blocks.</p>}
-            {busy && <div className="skeleton" role="status">Analyzing script…</div>}
+            {busy && <div className="skeleton" role="status">{phase}</div>}
             <div className="toolbar">
               {!editing && <span className="count" role="status">{dirty ? "Unsaved changes" : <><Check/>Saved for this session</>}</span>}
               {editing ? <button disabled={locked} onClick={()=>{setEditing(false);setText(project.text);setError("")}}>Cancel edit</button> : saveButton}
-              {busy ? <button onClick={()=>active.current?.abort()}>Cancel analysis</button> : !dirty && <>
-                <label className="picker"><select aria-label="Analysis mode" disabled={locked} value={mode} onChange={e=>setMode(e.target.value as Mode)}>
-                  <option value="local">Local</option><option value="sarvam" disabled={!live}>Sarvam 105B{!live ? " (offline)" : ""}</option>
-                </select><ChevronDown/></label>
-                <button className={editing ? "primary press" : "outline"} disabled={locked || !text.trim() || length>limit || !title.trim()} onClick={analyze}><ScanText/>Analyze script</button>
+              {busy ? <button onClick={()=>active.current?.abort()}>Cancel analysis</button> : editing && !dirty && <>
+                <button className={editing ? "primary press" : "outline"} disabled={locked || !text.trim() || length>limit || !title.trim()} onClick={()=>analyze()}><ScanText/>Analyze script</button>
               </>}
             </div>
           </footer>
@@ -340,17 +410,10 @@ function Studio() {
       </main>
       {production.transport}
     </div>}
-    <input type="file" hidden accept=".txt,.md" ref={file} onChange={async e=>{
-      const selected = e.target.files?.[0]
-      e.target.value=""
-      if (!selected) return
-      try { replace(await readScript(selected),selected.name.replace(/\.[^.]+$/,"") || "Imported script") }
-      catch (err) {setError((err as Error).message)}
-    }}/>
     {tool && <ScriptTools tool={tool} close={()=>setTool(undefined)} refresh={refresh}
-      live={live} remaining={status?.remaining} languages={catalog.languages}
+      live={live} languages={catalog.languages}
       project={project} index={index} take={production.tracks[index]?.take?.id}
-      local={()=>file.current?.click()} imported={replace} alternate={value=>{present(value);void list()}}/>}
+      imported={replace} alternate={value=>{present(value);void list()}}/>}
   </>
 }
 

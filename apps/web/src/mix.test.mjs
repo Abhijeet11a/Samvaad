@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import {defaults,position,restore,peaks,mayClip} from "./mix.ts"
+import {defaults,position,restore,peaks,mayClip,playbackOrigin,playbackWindow} from "./mix.ts"
 
 test("restore line mix after edits, rejecting duplicates and corrupt values",()=>{
   const b = {...defaults("b"),gap:200}
@@ -19,4 +19,13 @@ test("warn about overlapping full-scale clips but allow safe gain and adjacent b
   assert.equal(mayClip([first,{...first,volume:51}]),true)
   assert.equal(mayClip([first,first]),false)
   assert.equal(mayClip([first,{start:500,end:700,volume:100}]),false)
+})
+
+test("delayed device startup and replay schedule sample zero, seek only skips elapsed audio",()=>{
+  const origin = playbackOrigin(3,.125)
+  assert.equal(origin,3.25)
+  assert.deepEqual(playbackWindow(origin,0,0),{begin:3.25,offset:0})
+  assert.deepEqual(playbackWindow(origin,500,200),{begin:3.55,offset:0})
+  assert.deepEqual(playbackWindow(origin,100,350),{begin:3.25,offset:.25})
+  assert.equal(playbackWindow(playbackOrigin(6,.01),0,0).offset,0)
 })

@@ -25,17 +25,17 @@ async def write(brief: Brief):
         raise HTTPException(422, "Choose a supported language.")
     async with provider() as client:
         result = await submit(client, "/v2/chat/completions", json={
-            "model": "sarvam-105b", "reasoning_effort": None, "max_tokens": 2048,
+            "model": "sarvam-105b", "reasoning_effort": None, "max_tokens": 6144,
             "messages": [
                 {"role": "system", "content": (
                     "Write an original short audio drama using the JSON brief as creative input. "
                     "Use the requested language. Return plain script only, no markdown or title. "
                     "Separate blocks with blank lines. Start dialogue with a consistent speaker "
-                    "name and colon. Narration is plain prose. Use at most 24 short blocks.")},
+                    "name and colon. Narration is plain prose. Write 2 to 8 brief blocks unless the user requests another length. Never exceed 24 blocks.")},
                 {"role": "user", "content": json.dumps(brief.model_dump(), ensure_ascii=False)},
             ]})
         choice = result["choices"][0]
-        text = choice["message"]["content"].strip()
+        text = (choice["message"].get("content") or "").strip()
         if not text or len(text) > 10000 or choice.get("finish_reason") == "length":
             raise HTTPException(502, "Incomplete draft. Try a shorter brief.")
         return {"text": text}

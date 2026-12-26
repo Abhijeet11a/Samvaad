@@ -1,15 +1,18 @@
 import {useEffect, useRef, useState, type ReactNode} from "react"
 import {ArrowRight, ArrowUpRight, AudioLines, BookOpen, FileText, Languages, Moon, Sparkles, Sun, X} from "lucide-react"
 import {apiFetch, markDirty} from "./session"
-import {limit, type Mode} from "./script"
+import { Select } from "./Select"
+import { pagePaths } from "./InfoPage"
+import {limit} from "./script"
 import {version} from "./version"
 import {toggleTheme, useLandingMotion} from "./landingMotion"
 import "./landing.css"
 
 type Props = {
-  text:string, onText:(text:string)=>void, onSubmit:()=>void, busy:boolean, error:string,
+  phase:string, text:string, onText:(text:string)=>void, onSubmit:()=>void, busy:boolean, error:string,
   theme:"light"|"dark", onTheme:()=>void, tools:ReactNode, onDelete:()=>void, onCancel:()=>void,
-  live:boolean, refresh:()=>void, mode:Mode, onMode:(mode:Mode)=>void, languages:string[], remaining?:number|null
+  live:boolean, refresh:()=>void, languages:string[], onSample:(text:string)=>void,
+  navigate:(path:string)=>void, format:"wav"|"mp3", onFormat:(format:"wav"|"mp3")=>void, onEdit:()=>void
 }
 
 const sample = `The station clock strikes midnight.
@@ -22,25 +25,7 @@ Aanya: And the last train?
 
 Kabir: Let it go. We have the whole night.`
 const repo = "https://github.com/Abhijeet11a/Samvaad"
-const topics:Record<string,string[]> = {
-  "How it works":["Start with a script or describe an idea. Put each speaker on a new line, with a colon after their name. Leave narration unlabelled.",
-    "Open the studio to assign voices, adjust delivery and generate takes. Arrange them on the timeline and download your mix before leaving."],
-  Features:["Draft with Sarvam 105B, extract a scanned PDF or dictate a voice note. Review every word before opening the studio.",
-    "Cast recurring characters, translate a scene, check direction and verify spoken words. Compare readings, overlap clips, add fades and export WAV or MP3."],
-  FAQ:["Can I work offline? With the local services running, you can parse text and edit without sending it to Sarvam. AI tools and new voices need provider access.",
-    "Can I resume tomorrow? Sessions last up to two hours. Reloading starts fresh. Copy your text and download audio you want to keep."],
-  Pricing:["Free preview, subject to available resources. Each two-hour session supports 12 scripts of up to 10,000 characters each and 128 MiB of take audio. Upload PDFs up to 4 MB or record up to 25 seconds.",
-    "Live requests draw from a shared local allowance. Your Sarvam account may incur charges based on usage. The request counter is not a credit balance."],
-  "About Samvaad":["Samvaad (संवाद) is a voice studio for storytellers. Direct dialogue, narration and pacing together, one line at a time.",version],
-  Changelog:[version+" · Script-first studio","Start with an idea or a finished scene. Review AI drafts, work in a temporary session and export in the background. Share finished files where supported."],
-  "Privacy policy":["No account, cookies or browser storage for projects or preferences. The studio keeps scripts, cast, recordings and jobs temporarily on the local server. Rendering uses temporary files. The shared usage counter retains request times.",
-    "Local analysis stays on this machine. AI actions send relevant text, directions, documents or audio to Sarvam for processing. Sarvam’s own retention terms apply. Sent requests may finish and incur charges after cancellation. Avoid sensitive material."],
-  "Terms of use":["Use only text, documents and voices you have permission to use. Do not impersonate people deceptively. Review AI output for errors and rights before sharing.",
-    "This preview can change or become unavailable. Keep your own copies. You are responsible for provider usage and any files you choose to share."],
-  "Data deletion":["Delete now closes this session and discards its work. Closing the tab also requests cleanup, but delivery is not guaranteed. Sessions expire after two hours. The server checks for expired data every 30 seconds. A forced shutdown can leave temporary render files.",
-    "This does not remove downloads, older local studio data or copies already sent to Sarvam or shared with other apps."]
-}
-const columns = {Product:["How it works","Features","FAQ","Live demo","Pricing"],About:["About Samvaad","Contact","GitHub","Changelog"],Legal:["Privacy policy","Terms of use","Data deletion"]}
+const columns = {Product:["How it works","Features","FAQ","Live demo","Pricing"],About:["About Samvaad","Contact","GitHub"],Legal:["Privacy policy","Terms of use","Data deletion"]}
 const languageNames = new Intl.DisplayNames(["en"],{type:"language"})
 const display = (code:string)=>code==="od-IN" ? "Odia" : languageNames.of(code.split("-")[0])
 const brief = {idea:"",genre:"",language:"en-IN",cast:"",direction:""}
@@ -68,7 +53,8 @@ export function Landing(p:Props) {
   const generating = create && draft===undefined
   function replace(text:string) {
     if (p.text && !confirm("Replace the current script? Your edits will be lost.")) return
-    p.onText(text)
+    if (text===sample && !create) p.onSample(text)
+    else p.onText(text)
     setCreate(false)
     setDraft(undefined)
     setProblem("")
@@ -92,7 +78,11 @@ export function Landing(p:Props) {
     else if (draft!==undefined && create) replace(draft)
     else p.onSubmit()
   }
-  const link = (name:string)=> <button key={name} onClick={()=>setInfo(name)}>{name}</button>
+  const link = (name:string)=> <a key={name} href={pagePaths[name]} onClick={e=>{
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+    e.preventDefault()
+    p.navigate(pagePaths[name])
+  }}>{name}</a>
   return <div className="welcome" ref={root}>
     <div className="opening">
       <div className="mast"><Wordmark/><div>
@@ -101,12 +91,17 @@ export function Landing(p:Props) {
       </div></div>
       <div className="intro" role="main">
         <div className="headline"><h1>Give your script a <em>voice.</em></h1>
-          <p>Cast characters, direct every line and mix your scene.</p></div>
+          <p>Turn dialogue and narration into a complete audio story.</p></div>
         <div className="modes" role="group" aria-label="Script source">
           {[false,true].map(option=><button key={String(option)} disabled={pending} aria-pressed={create===option}
             onClick={()=>{setCreate(option);setProblem("")}}>{option?<Sparkles/>:<FileText/>}{option?"Create a new script":"Use an existing script"}</button>)}
         </div>
-        <div className="composer">
+        <div className="composer" onPointerMove={e=>{
+          if (e.pointerType!=="mouse" || !matchMedia("(prefers-reduced-motion:no-preference)").matches) return
+          const box=e.currentTarget.getBoundingClientRect()
+          e.currentTarget.style.setProperty("--glow-x",e.clientX-box.left+"px")
+          e.currentTarget.style.setProperty("--glow-y",e.clientY-box.top+"px")
+        }}>
           <div className="writing-area">
             {create && draft!==undefined && <p role="status">Draft ready · Edit before using this script.</p>}
             <textarea autoComplete="off" spellCheck={false} aria-label={generating?"Story idea":create?"Edit draft":"Script"} value={value} readOnly={pending}
@@ -117,30 +112,33 @@ export function Landing(p:Props) {
                 else { markDirty(true); if (generating) setForm({...form,idea:text}); else setDraft(text) }
               }}/>
             {generating && <div className="brief">
-              <label>Language<select value={form.language} disabled={pending} onChange={e=>setForm({...form,language:e.target.value})}>
-                {p.languages.map(code=><option key={code} value={code}>{display(code)}</option>)}</select></label>
+              <label>Language<Select aria-label="Draft language" value={form.language} disabled={pending}
+                onChange={language=>setForm({...form,language})}
+                options={p.languages.map(value=>({value,label:display(value)||value}))}/></label>
               {(["genre","cast","direction"] as const).map((key,i)=><label key={key}>{["Genre","Cast","Direction"][i]}
                 <input autoComplete="off" maxLength={i?400:80} placeholder={["Mystery","Two friends","Quiet, intimate"][i]} disabled={pending} value={form[key]}
                   onChange={e=>{markDirty(true);setForm({...form,[key]:e.target.value})}}/></label>)}
             </div>}
-            <div className="meta"><span>{generating?(p.live?"Sarvam 105B · 1 live request":"Sarvam writing unavailable · Check allowance") :
-              !create && <label><input type="checkbox" disabled={pending || (!p.live && p.mode==="local")} checked={p.mode==="sarvam"}
-                onChange={e=>p.onMode(e.target.checked?"sarvam":"local")}/> Sarvam direction {p.mode==="sarvam"?"· 1 live request":!p.live?"· offline":""}</label>}</span>
+            <div className="meta"><span>{generating ? (p.live?"Drafting sends this brief to Sarvam.":"AI writing unavailable. Try again later.") :
+              !create && (p.live ? "Generating sends script and direction to Sarvam for AI processing." :
+                "Audio generation unavailable. You can still edit in the studio.")}</span>
               <span role={count>max?"alert":undefined}>{count.toLocaleString()} / {max.toLocaleString()}</span></div>
-            {(generating || (!create && p.mode==="sarvam")) && p.live &&
-              <small>Sending to Sarvam uses credits · {p.remaining} local requests left</small>}
           </div>
-          {pending && <div className="waiting" role="status">{writing?"Drafting with Sarvam…":"Finding speakers and narration…"}</div>}
+          {pending && <div className="waiting" role="status">{writing?"Drafting with Sarvam…" : p.phase || "Finding speakers and narration…"}</div>}
           <div className="compose-actions">
             {!create ? p.tools : draft!==undefined ? <button onClick={()=>{if(confirm("Discard this draft and return to your idea?"))setDraft(undefined)}}>Edit idea</button> : <span>Review before use</span>}
+            {!create && <div className="format-switch" role="group" aria-label="Download format">
+              {(["mp3","wav"] as const).map(f=><button key={f} disabled={pending}
+                aria-pressed={p.format===f} onClick={()=>p.onFormat(f)}>{f.toUpperCase()}</button>)}
+            </div>}
             {pending?<button className="outline" onClick={()=>writing?request.current?.abort():p.onCancel()}>Cancel</button>:
-              <button className="press" disabled={!value.trim() || count>max || (generating && !p.live)} onClick={action}>
-                {generating?"Draft script":create?"Use this draft":"Open studio"} <ArrowRight/></button>}
+              <button className="press" disabled={!value.trim() || count>max || ((generating || !create) && !p.live)} onClick={action}>
+                {generating?"Draft script":create?"Use this draft":"Generate audio"} <ArrowRight/></button>}
           </div>
         </div>
         <div className="below">
           {(problem || p.error) && <p role="alert">{problem || p.error}</p>}
-          <div>{!create && <button disabled={pending} onClick={()=>replace(sample)}><BookOpen/>Try a sample</button>}{link("How it works")}</div>
+          <div>{!create && <button disabled={pending} onClick={()=>replace(sample)}><BookOpen/>Try a sample</button>}{!create && !!p.text.trim() && <button disabled={pending} onClick={p.onEdit}>Edit in studio</button>}{link("How it works")}</div>
           <p>Temporary session · Reloading clears your work. {link("Privacy policy")}</p>
         </div>
       </div>
@@ -151,14 +149,12 @@ export function Landing(p:Props) {
           {items.map(name=>name==="Live demo"?<span key={name}>Live demo · Coming soon</span>:
             name==="Contact" || name==="GitHub"?<a key={name} href={repo+(name==="Contact"?"/issues":"")} target="_blank" rel="noreferrer">{name}<ArrowUpRight/></a>:link(name))}</div>)}
       </div>
-      <p>© 2026 Samvaad · Made in India · Powered by Sarvam AI · {version}</p>
+      <p>© 2026 Samvaad · Made in India · Powered by Sarvam AI · <a href="/releases" onClick={e=>{e.preventDefault();p.navigate("/releases")}}>{version}</a></p>
     </div>
     <dialog className="info" ref={dialog} aria-labelledby="info-title" onClose={()=>setInfo("")}>
       <button aria-label="Close" onClick={()=>dialog.current?.close()}><X/></button>
       <h2 id="info-title">{info}</h2>
-      {info==="Languages"?<p>{p.languages.length?p.languages.map(display).join(" · "):"Language catalog unavailable. Check local services."}</p>:topics[info]?.map(t=><p key={t}>{t}</p>)}
-      {info==="Data deletion" && <button className="outline" onClick={()=>{dialog.current?.close();p.onDelete()}}>Delete now</button>}
-      {info==="Privacy policy" && link("Data deletion")}
+      <p>{p.languages.length?p.languages.map(display).join(" · "):"Language catalog unavailable. Check local services."}</p>
     </dialog>
   </div>
 }

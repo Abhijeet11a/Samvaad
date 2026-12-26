@@ -1,0 +1,146 @@
+/* Adaptations from Galaxy and Magic UI. Source files and licenses in docs/components.md. */
+:root {
+  --edge:color-mix(in srgb,var(--text) 18%,transparent);
+  --tint:color-mix(in srgb,var(--amber) 11%,var(--panel));
+  --shadow:0 14px 48px #0002,0 3px 9px #0001;
+}
+:where(.workspace,.drawer,.script-tools,.result-card,.compose-actions,.guidebook,.info) button:not(.press,.line,.person,.upload-zone,.clip,.wave) {
+  border-radius:10px;
+  transition:background-color .16s,border-color .16s,box-shadow .16s,translate .16s;
+}
+:is(.actions,.script-actions,.toolbar,.compose-actions,.transport,.controls,.result-card,.drawer,.script-tools,.guidebook,.script-nav)
+  button:not(.press,.line,.person,.upload-zone,.clip,.wave,[role=switch],.timeline-toggle,.theme,[aria-label="Close"]) {
+  box-shadow:0 2px 0 #0002,inset 0 1px #ffffff0d;
+  border:1px solid var(--edge);
+  background-image:linear-gradient(#ffffff06,#00000004);
+}
+:is(.workspace,.drawer,.script-tools,.result-card,.compose-actions,.guidebook) button:not(.press,.line,.person,.clip,.wave):enabled:hover {
+  border-color:color-mix(in srgb,var(--amber) 55%,var(--edge));
+  background-color:var(--tint);
+  color:var(--text);
+}
+:is(.workspace,.drawer,.script-tools,.result-card,.compose-actions,.guidebook) button:not(.press,.line,.person,.clip,.wave):enabled:active {
+  translate:0 2px; box-shadow:inset 0 2px 4px #0001;
+}
+:is(.workspace,.drawer,.script-tools,.welcome,.result-page) button:disabled { opacity:.58; box-shadow:none }
+:is(.workspace,.drawer,.script-tools,.brief) input:not([type=checkbox],[type=radio],[type=range],[type=file]),
+.script-tools textarea,.controls textarea {
+  background:linear-gradient(110deg,var(--canvas),color-mix(in srgb,var(--panel) 45%,var(--canvas)));
+  border:1px solid var(--edge); border-radius:10px; box-shadow:inset 0 2px 4px #0001;
+  transition:box-shadow .2s,border-color .2s;
+}
+:is(.workspace,.drawer,.script-tools,.brief) input:focus-visible,.script-tools textarea:focus-visible,.controls textarea:focus-visible {
+  box-shadow:0 0 0 4px color-mix(in srgb,var(--amber) 12%,transparent);
+}
+button.choice {
+  max-width:100%; min-width:0; font-size:13px; text-align:left;
+  justify-content:space-between; border:1px solid var(--edge); background:var(--canvas); color:var(--text);
+  box-shadow:0 2px 0 #0002,inset 0 1px #ffffff0d;
+}
+.choice span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.choice[aria-expanded=true] { border-color:var(--amber) }
+.choice[aria-expanded=true] svg { transform:rotate(180deg) }
+label .choice { width:100%; margin-top:5px }
+header .choice,.compose-actions .choice { max-width:min(200px,22vw) }
+.choice-menu {
+  position:fixed; z-index:1000; display:flex; flex-direction:column; overflow:hidden; padding:6px;
+  background:var(--panel); color:var(--text); border-radius:16px; box-shadow:0 14px 42px #0004,0 2px 4px #0002;
+  font-size:14px; border:1px solid var(--edge);
+}
+.choice-search { display:flex; align-items:center; gap:6px; padding:5px 10px; background:var(--canvas); border-radius:10px; margin-bottom:5px }
+.choice-search:focus-within { box-shadow:inset 0 0 0 1px var(--amber),0 0 16px #ffb65c16 }
+.choice-menu .choice-search input[role=combobox] { background:none; color:var(--text); font:inherit; box-shadow:none; outline:none; border:0; width:100%; margin:0; min-width:0; padding:6px 0 }
+.choice-search svg { color:var(--quiet); background:var(--raised); border-radius:50%; width:26px; height:26px; padding:5px }
+.choice-menu [role=listbox] { overflow:auto; overscroll-behavior:contain }
+.choice-menu [role=option],.choice-menu p {
+  padding:10px 12px; border-radius:9px; overflow-wrap:anywhere; display:flex; align-items:center; justify-content:space-between; gap:8px;
+}
+.choice-menu [role=option] { cursor:pointer }
+.choice-menu [aria-selected=true] { color:var(--amber); font-weight:800 }
+.choice-menu [aria-disabled=true] { opacity:.5; cursor:default }
+.choice-menu [data-active=true] { box-shadow:inset 0 0 0 1px var(--edge); background:var(--raised) }
+.choice-menu [role=option]:hover { background:var(--tint) }
+.script-tools[open] { padding:clamp(18px,4vw,30px); border-radius:22px; box-shadow:var(--shadow) }
+.script-tools .tool-title h2 { font:500 30px/1.1 "Newsreader Variable",Georgia,serif; margin:0 }
+.script-tools fieldset { padding:0; margin:0; border:none; min-width:0 }
+.script-tools input[hidden] { display:none }
+.script-tools .upload-zone {
+  flex-direction:column; border:2px dashed var(--edge); border-radius:20px; padding:26px 12px;
+  background:radial-gradient(ellipse at top,var(--tint),transparent),var(--canvas); box-shadow:inset 0 2px 8px #0001;
+}
+.upload-zone svg { width:44px; height:44px; color:var(--amber); stroke-width:1.45; transition:transform .2s }
+.upload-zone b { font-size:17px }
+.upload-zone small,.selected-file small { display:block; color:var(--quiet); font-size:12px; font-weight:500 }
+.upload-zone span { margin-top:6px; padding:8px 16px; background:var(--raised); border:1px solid var(--edge); border-radius:10px; box-shadow:0 2px 0 #0002 }
+.script-tools .upload-zone[data-drag=true] { background:var(--tint); border-color:var(--amber) }
+.selected-file { display:flex; gap:12px; align-items:center; padding:10px 14px; background:var(--canvas); border:1px solid var(--line); border-radius:12px; overflow-wrap:anywhere }
+.selected-file>svg { color:var(--amber) }
+.selected-file button { margin-left:auto }
+.format-switch { display:flex; padding:3px; border-radius:12px; background:var(--canvas); border:1px solid var(--line); margin-left:auto; gap:3px }
+.compose-actions .format-switch button[aria-pressed] { border-color:transparent; box-shadow:none; font-size:12px; min-height:34px; padding:6px 11px; background:transparent }
+.compose-actions .format-switch button[aria-pressed=true] { background:var(--raised); color:var(--text); border-color:var(--edge); box-shadow:0 2px 3px #0001 }
+.welcome .compose-actions .press { margin-left:0 }
+.welcome .below a,.welcome .foot a,.guidebook a { color:var(--quiet); text-underline-offset:3px; font-size:inherit }
+.welcome .below a:hover,.welcome .foot a:hover,.guidebook a:hover { color:var(--amber) }
+.guidebook { min-height:100svh }
+.guidebook .mast { border-bottom:1px solid var(--line) }
+.guidebook a { display:inline-flex; align-items:center; gap:6px; text-decoration:none; font-weight:700; padding-block:10px }
+.guidebook main { grid-template-columns:180px minmax(0,680px); grid-template-areas:none; justify-content:center; align-items:start; padding:clamp(32px,7vw,92px) 24px; gap:clamp(32px,6vw,100px) }
+.guidebook nav { display:grid; position:sticky; top:30px; gap:4px }
+.guidebook nav a { padding:10px 16px; border-radius:10px; font-size:14px }
+.guidebook nav a[aria-current] { color:var(--amber); background:var(--tint) }
+.guidebook article>a { margin:20px 24px 0 0; color:var(--amber) }
+.guidebook h1,.result-card h1 { font:480 clamp(40px,5vw,72px)/1.05 "Newsreader Variable",Georgia,serif; letter-spacing:-.045em; text-wrap:balance }
+.guidebook h1:focus { outline:none }
+.guidebook article>p { font-size:clamp(18px,2vw,22px); line-height:1.55; margin:14px 0 38px; color:var(--quiet); text-wrap:pretty }
+.guidebook section { border-top:1px solid var(--line); padding:26px 0 }
+.guidebook section h2 { font-size:19px; margin:0 0 8px; text-transform:none; letter-spacing:-.025em }
+.guidebook section p { color:var(--quiet); font-size:16px; line-height:1.75 }
+main.result-page { display:grid; grid-template-columns:minmax(0,680px); grid-template-areas:none; place-content:center; min-height:100svh; padding:20px; background:radial-gradient(ellipse at 50% 25%,var(--tint),transparent 65%) }
+.result-card { padding:clamp(22px,5vw,54px); border-radius:24px; background:var(--panel); border:1px solid var(--edge); box-shadow:var(--shadow); display:flex; flex-wrap:wrap; gap:16px; justify-content:center; text-align:center }
+.result-card h1 { font-size:clamp(36px,4.5vw,58px) }
+.result-card small,.result-card p,.result-card h1,.result-card progress,.result-card audio,.result-card .exports { width:100% }
+.result-card small { color:var(--amber); font-weight:700; letter-spacing:.06em }
+.result-card p { color:var(--quiet) }
+.result-card progress { accent-color:var(--amber) }
+.result-card .exports { order:0; padding-block:16px; border-block:1px solid var(--line); justify-content:center; display:flex; align-items:center; flex-wrap:wrap; gap:12px }
+.result-page .result-card { align-self:center; align-items:center; height:fit-content; min-width:0 }
+.result-page .result-card audio { order:-1; margin:8px auto; min-width:0 }
+.result-page .result-card>:is(h1,small:first-child,p[role=status]) { order:-2 }
+.result-card>a[download] {
+  display:inline-flex; align-items:center; justify-content:center; border-radius:12px; padding:12px 20px;
+  color:#26190c; background:#ffb65c; text-decoration:none; font-weight:800; box-shadow:0 3px 0 #b16621,inset 0 1px #ffffff40;
+}
+.result-card>a[download]:hover { background:#ffc174 }
+.result-card>a[download]:active { box-shadow:0 1px 0 #b16621 }
+.result-card>small:not(:first-child) { color:var(--quiet); letter-spacing:normal; font-weight:500 }
+.controls section>div:has(>.choice),.controls .pair>div:has(>.choice) { min-width:0; font-size:12px; color:var(--quiet); margin-block:10px }
+.controls div>.choice { width:100%; margin-top:5px }
+@media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) {
+  .welcome .composer::before {
+    content:""; position:absolute; inset:1px; pointer-events:none; border-radius:inherit; opacity:0; transition:opacity .28s;
+    background:radial-gradient(340px circle at var(--glow-x) var(--glow-y),color-mix(in srgb,var(--amber) 8%,transparent),transparent);
+  }
+  .welcome .composer:hover::before { opacity:1 }
+  .upload-zone:is(:hover,[data-drag=true]) svg { transform:translateY(-4px) }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .choice-menu,.guidebook article,.result-card,.selected-file { animation:studio-appear .18s ease-out }
+  @keyframes studio-appear { from { opacity:0; translate:0 5px } }
+}
+@media (prefers-reduced-motion:reduce) {
+  body button:enabled:active,body .upload-zone svg { translate:none!important; transition:none!important }
+}
+@media (max-width:760px) {
+  .guidebook main { display:flex; flex-direction:column-reverse; padding:30px 20px }
+  .guidebook nav { position:static; width:100%; grid-template-columns:1fr 1fr; border-top:1px solid var(--line); padding-top:20px }
+  .guidebook nav a { padding:10px }
+  .welcome .compose-actions .format-switch { margin:0 }
+  .compose-actions .choice { max-width:100% }
+  .choice-menu [role=option] { min-height:44px }
+  .choice-menu .choice-search input[role=combobox] { font-size:16px }
+  .result-card>button { width:100% }
+}
+@media (forced-colors:active) {
+  .choice-menu [data-active=true],.choice-search:focus-within { outline:2px solid Highlight; outline-offset:-2px }
+}

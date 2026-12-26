@@ -9,9 +9,17 @@ EMOTIONS = ('neutral', 'happy', 'sad', 'angry', 'fear', 'confused', 'lust', 'whi
 SOUNDS = ('none', 'LAUGH', 'CRY', 'SIGH', 'COUGH')
 
 
+# Lifetime ceiling for this local preview. A missing or malformed opt-in
+# disables external processing. Raising the cap never clears past attempts.
+MAX_LIVE_REQUESTS = 100
+
+
 def _limit():
     limit = os.getenv("SAMVAAD_LIVE_REQUESTS", "0")
-    if not os.getenv("SARVAM_API_KEY") or limit not in {str(i) for i in range(1, 34)}:
+    if not os.getenv("SARVAM_API_KEY") or not (
+        1 <= len(limit) <= 3 and limit.isascii() and limit.isdecimal()
+        and not limit.startswith("0") and int(limit) <= MAX_LIVE_REQUESTS
+    ):
         return None
     return int(limit)
 

@@ -1,6 +1,10 @@
 # Component credits
 
-Samvaad adapts interactions from two open source collections. The implementations in [landingMotion.ts](../apps/web/src/landingMotion.ts) and [landingMotion.css](../apps/web/src/landingMotion.css) use the studio’s own tokens, GSAP and native browser features.
+Samvaad adapts interactions from two open source collections. The implementations in [landingMotion.ts](../apps/web/src/landingMotion.ts), [landingMotion.css](../apps/web/src/landingMotion.css) and [design.css](../apps/web/src/design.css) use studio tokens, GSAP and native browser features.
+
+- [Uiverse Galaxy · dull-dragonfly-5 by vinodjangid07](https://github.com/uiverse-io/galaxy/blob/adbd2adde0a299a3956ea288fb444ec01891ca41/Forms/vinodjangid07_dull-dragonfly-5.html) supplies the dashed drop area, centered cloud, stacked instructions and inset browse control. [ScriptTools](../apps/web/src/ScriptTools.tsx) uses a keyboard-operable button, Lucide icon and hidden file input with local and remote preview paths.
+- [Uiverse Galaxy · calm-eel-15 by themrsami](https://github.com/uiverse-io/galaxy/blob/adbd2adde0a299a3956ea288fb444ec01891ca41/Inputs/themrsami_calm-eel-15.html) supplies the rounded search bar, inset round icon and focus glow in [Select](../apps/web/src/Select.tsx). The React listbox and keyboard handling are local. [White-wombat-51 by mRcOol7](https://github.com/uiverse-io/galaxy/blob/adbd2adde0a299a3956ea288fb444ec01891ca41/Inputs/mRcOol7_white-wombat-51.html) supplies the gradient fill and inset shadow for text fields.
+- [Magic UI · Magic Card](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/magicui/magic-card.tsx) supplies the pointer-relative radial overlay for the composer. Samvaad uses CSS properties and skips the effect for touch and reduced motion.
 
 - [Uiverse Galaxy · fast-cat-82 by 0xnihilism](https://github.com/uiverse-io/galaxy/blob/main/Buttons/0xnihilism_fast-cat-82.html) inspired the hard shadow and pressed travel of the primary action. The amber edge moves vertically.
 - Magic UI’s [Shimmer Button](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/magicui/shimmer-button.tsx) and [Border Beam](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/magicui/border-beam.tsx) informed the clipped button glint and composer edge highlight. Each runs once on interaction.

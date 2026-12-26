@@ -1,7 +1,8 @@
+import { Select } from "./Select"
 import { apiFetch } from "./session.ts"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { api, type Job, type Line, type Character } from "./script"
-import { defaults, mayClip, peaks, position, restore, type Setting } from "./mix"
+import { playbackOrigin, playbackWindow, defaults, mayClip, peaks, position, restore, type Setting } from "./mix"
 import { AudioLines, ChevronUp, Share2 } from "lucide-react"
 import { useReveal } from "./motion"
 import "./mixer.css"
@@ -11,8 +12,8 @@ type Sound = ReturnType<typeof peaks> & {buffer:AudioBuffer}
 const seconds = (ms:number) => (ms / 1000).toFixed(2) + "s"
 const path = (key:string) => "exports/" + key
 
-function Export({project,clips,disabled}:{project:string, clips:unknown[],disabled:boolean}) {
-  const [format,setFormat] = useState("wav")
+export function Export({project,clips,disabled,initial,cache}:{cache?:Map<string,File>,initial?:"wav"|"mp3",project:string, clips:unknown[],disabled:boolean}) {
+  const [format,setFormat] = useState<string>(initial ?? "wav")
   const [error,setError] = useState("")
   const [progress,setProgress] = useState(0)
   const [key,setKey] = useState("")
@@ -27,6 +28,13 @@ function Export({project,clips,disabled}:{project:string, clips:unknown[],disabl
     current.current=""
   },[])
 
+  const snapshot = JSON.stringify([project,clips,format])
+  useEffect(()=>{
+    if (!initial || disabled) return
+    const file = cache?.get(snapshot)
+    if (file) setResult({url:URL.createObjectURL(file),file})
+    else void render()
+  },[])
   async function render() {
     const id = crypto.randomUUID()
     current.current = id
@@ -51,6 +59,8 @@ function Export({project,clips,disabled}:{project:string, clips:unknown[],disabl
       if (!blob.size || !blob.type.startsWith("audio/")) throw Error("Export unavailable. Check local services.")
       if (current.current!==id) return
       const file = new File([blob],"Samvaad."+format,{type:blob.type})
+      cache?.clear()
+      cache?.set(snapshot,file)
       setResult({url:URL.createObjectURL(file),file})
     } catch (e) { setError((e as Error).message) }
     finally { clearInterval(poll.current); current.current=""; setKey("") }
@@ -58,15 +68,15 @@ function Export({project,clips,disabled}:{project:string, clips:unknown[],disabl
   return <>
     {key ? <>
       <progress value={progress} max={100} aria-label="Export progress"/>
-      {progress>=75 ? "Encoding " : "Preparing "}{progress}%
+      {progress>=75 ? "Encoding " : "Finishing mix "}{progress}%
       <button onClick={()=>api(path(key)+"/cancel",{}).catch(()=>setError("Unable to cancel export."))}>Cancel export</button>
     </> : <>
-      <select aria-label="Export format" value={format} onChange={e=>{setFormat(e.target.value);setResult(undefined)}}>
-        <option value="wav">WAV</option><option value="mp3">MP3</option>
-      </select>
-      <button className="primary press" disabled={disabled} onClick={render}>{error && !result ? "Retry export" : "Export mix"}</button>
+      <Select aria-label="Export format" value={format} options={["wav","mp3"].map(value=>({value,label:value.toUpperCase()}))}
+        onChange={value=>{setFormat(value);setResult(undefined)}}/>
+      {(!initial || !result) && <button className="primary press" disabled={disabled} onClick={render}>{error && !result ? "Retry export" : "Export mix"}</button>}
       {result && <>
-        <a href={result.url} download={result.file.name}>Download last export</a>
+        {initial && <audio controls preload="auto" src={result.url} aria-label="Finished story"/>}
+        <a href={result.url} download={result.file.name}>Download {format.toUpperCase()}</a>
         {share ? <button className="outline" onClick={async()=>{
           try { await navigator.share({files:[result.file]}) }
           catch (e) { if ((e as Error).name!=="AbortError") setError("Sharing unavailable. Download and attach the file instead.") }
@@ -79,7 +89,7 @@ function Export({project,clips,disabled}:{project:string, clips:unknown[],disabl
 
 export function useMixer(id:string|undefined, tracks:Track[], select:(i:number)=>void, stopSolo:()=>void, dirty:boolean) {
   const mixes = useRef(new Map<string,Setting[]>())
-  const [expanded,setExpanded] = useState(true)
+  const [expanded,setExpanded] = useState(false)
   const waves = useRef<HTMLDivElement>(null)
   const [settings,setSettings] = useState<Setting[]>([])
   const [sounds,setSounds] = useState(new Map<string,Sound>())
@@ -162,21 +172,22 @@ export function useMixer(id:string|undefined, tracks:Track[], select:(i:number)=
     save(next)
   }
 
-  function start(at:number) {
+  async function start(at:number) {
     stop(at)
     stopSolo()
     document.querySelectorAll("audio").forEach(el=>el.pause())
     const context = new AudioContext()
     player.current = context
-    void context.resume().catch(()=>{ if (player.current===context) { stop(); setError("Playback unavailable.") } })
-    const origin = context.currentTime + .04
+    try { await context.resume() }
+    catch { if (player.current===context) { stop(); setError("Playback unavailable.") }; return }
+    if (player.current!==context) return
+    const origin = playbackOrigin(context.currentTime,context.baseLatency)
     for (const clip of clips) {
       if (!clip.sound || clip.end<=at) continue
       const source = context.createBufferSource()
       source.buffer = clip.sound.buffer
       const gain = context.createGain()
-      const offset = Math.max(0,at-clip.start)/1000
-      const begin = origin + Math.max(0,clip.start-at)/1000
+      const {offset,begin} = playbackWindow(origin,clip.start,at)
       const duration = source.buffer.duration
       const fade = Math.min(clip.fade/1000,duration/2)
       const volume = clip.volume/100
@@ -216,13 +227,10 @@ export function useMixer(id:string|undefined, tracks:Track[], select:(i:number)=
     {focus && <div className="mix" hidden={!expanded} ref={waves}>
     <div className="mix-bar">
       <span>{seconds(cursor)} / {seconds(length)}</span>
-      <select aria-label="Mix clip" value={focus.line} onChange={e=>{
-        const line = e.target.value
+      <Select aria-label="Mix clip" value={focus.line} onChange={line=>{
         setSelected(line)
         select(byLine.get(line)!.index)
-      }}>
-        {clips.map(c=><option key={c.line} value={c.line}>#{c.track.index+1} · {c.track.actor?.name} · {seconds(c.start)}</option>)}
-      </select>
+      }} options={clips.map(c=>({value:c.line,label:"#"+(c.track.index+1)+" · "+c.track.actor?.name+" · "+seconds(c.start)}))}/>
       <button disabled={!index} onClick={()=>move(-1)}>Earlier</button>
       <button disabled={index===settings.length-1} onClick={()=>move(1)}>Later</button>
       {slider("Volume","volume",0,100,1,"%")}
@@ -267,5 +275,5 @@ export function useMixer(id:string|undefined, tracks:Track[], select:(i:number)=
         clips={clips.map(c=>({take:c.track.take!.id,start:c.start,volume:c.volume/100,fade:c.fade}))}/>
     </div>
   </>
-  return {panel,stop,running,cursor,complete,toggle:()=>running ? stop(cursor) : start(cursor>=length ? 0 : cursor)}
+  return {panel,error,retry:()=>setRetry(n=>n+1),exportClips:clips.map(c=>({take:c.track.take!.id,start:c.start,volume:c.volume/100,fade:c.fade})),stop,running,cursor,complete,toggle:()=>running ? stop(cursor) : start(cursor>=length ? 0 : cursor)}
 }

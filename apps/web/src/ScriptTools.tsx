@@ -1,15 +1,16 @@
 import { apiFetch } from "./session.ts"
 import { useEffect, useRef, useState } from "react"
 import { useReveal } from "./motion"
-import { X } from "lucide-react"
-import { limit, type Project } from "./script"
+import { Select } from "./Select"
+import { CloudUpload, FileText, X } from "lucide-react"
+import { limit, readScript, type Project } from "./script"
 import "./tools.css"
 
 export type Tool = "Import script" | "Dictate" | "Translate" | "Review direction" | "Verify take"
 type Props = {
-  tool:Tool, close:()=>void, refresh:()=>void, live:boolean, remaining?:number|null,
+  tool:Tool, close:()=>void, refresh:()=>void, live:boolean,
   languages:string[], project?:Project, index:number, take?:string,
-  local:()=>void, imported:(text:string,name:string)=>boolean, alternate:(project:Project)=>void
+  imported:(text:string,name:string)=>boolean, alternate:(project:Project)=>void
 }
 type Translation = { id:string, text:string, language:string }
 type Check = {
@@ -111,17 +112,31 @@ function Verification({result}:{result:Check}) {
     {!!result.timestamps?.length && <details><summary>Word times</summary>
       {result.timestamps.map((t,i)=><p key={i}>{t.start.toFixed(2)}–{t.end.toFixed(2)} s · {t.word}</p>)}
     </details>}
-    <p>Recognition can miss words. Differences don’t prove mispronunciation. Your take is unchanged. Use Regenerate take to compare another reading.</p>
+    <p>Recognition can miss words. Differences don’t prove mispronunciation. Your take is unchanged. Try another reading to compare.</p>
   </>
 }
 
-export function ScriptTools({tool,close,refresh,live,remaining,languages,project,index,take,local,imported,alternate}:Props) {
+export function ScriptTools({tool,close,refresh,live,languages,project,index,take,imported,alternate}:Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   useReveal(dialog,tool)
   const request = useRef<AbortController | null>(null)
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState("")
-  const [pdf,setPdf] = useState<File>()
+  const picker = useRef<HTMLInputElement>(null)
+  const [file,setFile] = useState<File>()
+  const [dragging,setDragging] = useState(false)
+  const pdf = file && /\.pdf$/i.test(file.name)
+  function select(files:FileList|null) {
+    if (!files?.length || busy) return
+    const selected = files[0]
+    setFile(undefined)
+    setError("")
+    if (files.length!==1 || !/\.(pdf|txt|md)$/i.test(selected.name) || !selected.size)
+      return setError("Choose one non-empty TXT, MD or PDF file.")
+    if (selected.size>maxBytes || (/\.pdf$/i.test(selected.name) && selected.type && selected.type!=="application/pdf"))
+      return setError("Choose a valid file up to 4 MB.")
+    setFile(selected)
+  }
   const [note,setNote] = useState<Blob>()
   const [recording,setRecording] = useState(false)
   const [preview,setPreview] = useState<string>()
@@ -136,7 +151,7 @@ export function ScriptTools({tool,close,refresh,live,remaining,languages,project
   const [target,setTarget] = useState(languages.find(code=>code!==source[0]?.language) || "")
   const changed = source.filter(l=>l.language!==target)
   const count = tool==="Translate" ? changed.length : 1
-  const disabled = !live || (remaining != null && remaining<count)
+  const disabled = !live
   const length = Array.from(preview ?? "").length
   useEffect(()=>{
     const modal = dialog.current!
@@ -161,24 +176,38 @@ export function ScriptTools({tool,close,refresh,live,remaining,languages,project
   }
   return <dialog ref={dialog} className="script-tools" aria-labelledby="tool-heading" onCancel={e=>{e.preventDefault();close()}}>
     <div className="tool-title"><h2 id="tool-heading">{tool}</h2><button aria-label="Close" onClick={close}><X/></button></div>
-    {tool==="Import script" && preview===undefined && <button className="outline" disabled={busy || recording} onClick={()=>{close();local()}}>Open TXT or MD locally</button>}
-    {!draft && preview===undefined && !check && !review && <p>{!live ? "Sarvam tools are currently unavailable." :
-      "Sending to Sarvam uses credits · " + count + (count===1 ? " request" : " requests") + (remaining!=null ? " · " + remaining + " left locally" : "")}</p>}
+    {tool!=="Import script" && !draft && preview===undefined && !check && !review &&
+      <p>{!live ? "AI processing is unavailable. Try again later." :
+        "Continuing sends the selected content to Sarvam for AI processing."}</p>}
     <fieldset disabled={busy}>
       {(tool==="Import script" || tool==="Dictate") && (preview===undefined ? <>
         {tool==="Import script" ? <>
-        <label>Document AI · PDF or scanned PDF up to 4 MB · billed by page
-          <input type="file" accept=".pdf,application/pdf" onChange={e=>{
-            const selected = e.target.files?.[0]
-            setPdf(undefined)
-            setError("")
-            if (!selected) return
-            if (!/\.pdf$/i.test(selected.name) || !selected.size || selected.size>maxBytes ||
-                (selected.type && selected.type!=="application/pdf")) return setError("Choose a non-empty PDF up to 4 MB.")
-            setPdf(selected)
-          }}/>
-        </label>
-        <button className="primary press" disabled={disabled || !pdf || recording} onClick={()=>pdf && extract("document",pdf.slice(0,pdf.size,"application/pdf"))}>Extract PDF text</button>
+        <input ref={picker} hidden type="file" accept=".txt,.md,.pdf" onChange={e=>{
+          select(e.target.files)
+          e.target.value=""
+        }}/>
+        <button className="upload-zone" type="button" data-drag={dragging}
+          onClick={()=>picker.current?.click()} onDragOver={e=>{e.preventDefault();setDragging(true)}}
+          onDragLeave={e=>{if (!e.currentTarget.contains(e.relatedTarget as Node|null)) setDragging(false)}}
+          onDrop={e=>{e.preventDefault();setDragging(false);select(e.dataTransfer.files)}}>
+          <CloudUpload aria-hidden/><b>{dragging?"Drop to select":"Drop a script here"}</b>
+          <small>TXT, Markdown or PDF · Up to 4 MB</small>
+          <span>{file?"Choose another file":"Browse files"}</span>
+        </button>
+        {file && <div className="selected-file" role="status"><FileText/>
+          <div><b>{file.name}</b><small>{file.name.split(".").pop()?.toUpperCase()} · {(file.size/1024).toLocaleString(undefined,{maximumFractionDigits:2})} KB</small></div>
+          <button aria-label="Remove file" onClick={()=>{setFile(undefined);setError("")}}><X/></button>
+        </div>}
+        <p>TXT and MD stay on this device. Extracting text sends the PDF, including scanned pages, to Sarvam Document AI.</p>
+        {pdf && disabled && <p role="status">PDF extraction unavailable. Try again later or open a text file.</p>}
+        {file && !busy && <button className="primary press" disabled={pdf && disabled} onClick={()=>{
+          if (pdf) extract("document",file.slice(0,file.size,"application/pdf"))
+          else void run(async signal=>{
+            const text = await readScript(file)
+            signal.throwIfAborted()
+            setPreview(text)
+          })
+        }}>{error?"Try again":pdf?"Extract PDF text":"Preview text"}</button>}
         </> : <>
         <VoiceNote ready={setNote} recording={setRecording}/>
         {note && <button className="primary press" disabled={disabled || recording} onClick={()=>extract("dictate",note)}>Transcribe voice note</button>}
@@ -186,7 +215,8 @@ export function ScriptTools({tool,close,refresh,live,remaining,languages,project
       </> : <>
         <label>Edit extracted script<textarea rows={9} value={preview} onChange={e=>setPreview(e.target.value)}/></label>
         <p>{length.toLocaleString()} / 10,000 characters</p>
-        <button className="primary press" disabled={!preview.trim() || length>limit} onClick={()=>{ if (imported(preview,"Imported script")) close() }}>Open as new script</button>
+        <button className="primary press" disabled={!preview.trim() || length>limit} onClick={()=>{ if (imported(preview,file?.name.replace(/\.[^.]+$/,"").slice(0,80) || "Imported script")) close() }}>Use this script</button>
+        {file && <button onClick={()=>setPreview(undefined)}>Back to file</button>}
       </>)}
       {project && line && <>
         {tool!=="Import script" && !whole && <p className="quote">{line.spoken}</p>}
@@ -211,9 +241,11 @@ export function ScriptTools({tool,close,refresh,live,remaining,languages,project
             close()
           })}>Save alternate project</button>
         </> : <>
-          <label>Scope<select value={whole ? "story" : "line"} onChange={e=>setWhole(e.target.value==="story")}><option value="line">Selected line</option><option value="story">Whole story</option></select></label>
-          <label>Translate into<select value={target} onChange={e=>setTarget(e.target.value)}>{languages.map(code=><option key={code} value={code}>{names.of(code)}</option>)}</select></label>
-          <p>One request per line changing language. The original stays intact.</p>
+          <label>Scope<Select aria-label="Scope" value={whole?"story":"line"} onChange={v=>setWhole(v==="story")}
+            options={[{value:"line",label:"Selected line"},{value:"story",label:"Whole story"}]}/></label>
+          <label>Translate into<Select aria-label="Translate into" value={target} onChange={setTarget}
+            options={languages.map(value=>({value,label:value==="od-IN"?"Odia":names.of(value)||value}))}/></label>
+          <p>Review a translated copy before saving. Your original stays intact.</p>
           {source.some(l=>!l.language) && <p>Assign a source language to each line first.</p>}
           {source.some(l=>Array.from(l.text).length>2000) && <p>Shorten each line to 2,000 characters first.</p>}
           <button className="primary press" disabled={disabled || !count || !target || source.some(l=>!l.language || Array.from(l.text).length>2000)} onClick={()=>run(async signal=>{
@@ -224,7 +256,7 @@ export function ScriptTools({tool,close,refresh,live,remaining,languages,project
       </>}
     </fieldset>
     {busy && <div role="status"><div className="skeleton"/>
-      <p>Working… Sent requests may still use credits.</p>
+      <p>{pdf?"Uploading and extracting PDF text…":file?"Reading text…":"Working…"} You can cancel here. Processing already started may finish.</p>
       <button className="outline" onClick={()=>{request.current?.abort();setBusy(false)}}>Cancel request</button></div>}
     {error && <p role="alert">{error}</p>}
   </dialog>

@@ -37,3 +37,13 @@ Chrome ran the standard launcher with synthetic speech and provider fixtures. Ch
 Two independent Chrome contexts each generated twelve three-second clips and started real FFmpeg exports within 2 ms of each other. Chrome decoded the WAV and MP3 to 36 seconds with distinct expected test tones. During the repeat run a third context edited a title in 41 ms and finished saving and opening Direction within 202 ms. Both export responses arrived after one second. Chrome reported no long tasks during the repeat interaction, following a 52 ms task in the first run. Cancelling one render returned 409 while the other finished and decoded correctly. Automated tests also deny foreign project, audio, export and cancellation requests.
 
 These are local observations with synthetic material. Provider quality, physical microphone recording, native share targets and sustained load on other devices remain unverified. No live credits were used for Stage 4.
+
+## 26 December 2026 · v0.4.1
+
+The composer now takes a script to a downloadable story. Choose WAV or MP3, then generate. The studio remains available for per-line direction, voice comparisons and timeline changes. Browser navigation keeps the active session in memory. Nine guide and release pages replace footer summaries.
+
+Live checks on fictional material used contextual analysis, drafting, speech synthesis, Language Identification, Transliteration, Translate, Document AI, Dictate, Prism and Saaras. A three-line English and Hinglish story preserved the original script, skipped an unquoted delivery cue and normalized a Roman Hindi phrase while retaining the English words and hesitation. Chrome played the mix, paused and resumed. Changing one emotion produced one new recording. Play story prepared only the other missing line. Selected-line and two-line translation previews left the source intact.
+
+The narrator’s opening “The” was audible in the new WAV. The first half-second correlated at 1.00000 with the resampled take and 0.99986 after a local MP3 encode and decode. These checks cannot establish what happened on the original playback device. Both preview paths now wait for audio context startup and schedule from sample zero on replay.
+
+With synthetic voices and two real FFmpeg exports in progress, a third Chrome session edited in 49 ms and saved in 320 ms in one run. All nine guide routes and Back passed at widths of 390, 768 and 1360 pixels. Local checks passed 85 Python tests and 16 frontend tests, plus the web build. Physical microphone capture, handwriting accuracy, every language and every device remain unverified.

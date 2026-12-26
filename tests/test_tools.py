@@ -249,3 +249,14 @@ def test_disconnect_stops_followup_requests(provider, monkeypatch):
     assert client.post("/api/translate", json=dict(lines=lines, target="en-IN")).status_code == 409
     assert client.post("/api/document", content=pdf, headers=headers).status_code == 409
     assert len(requests) == 2 and policy.remaining_requests() == 1
+
+
+def test_draft_token_exhaustion_keeps_reasoning_private(provider):
+    requests, responses = provider
+    responses.append({"choices": [{"message": {"content": None, "reasoning_content": "private"},
+                                     "finish_reason": "length"}]})
+    brief = dict(idea="A train arrives", language="en-IN", cast="Mira", genre="", direction="")
+    response = client.post("/api/write", json=brief)
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Incomplete draft. Try a shorter brief."}
+    assert len(requests) == 1

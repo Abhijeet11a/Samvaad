@@ -14,15 +14,17 @@ Samvaad is a script-first voice production studio for storytellers, audiobook cr
 - Compare takes, select the preferred recording, regenerate selected lines and play the full story in order.
 - Preview text from a PDF or a short voice note. Edit the result before starting a new script.
 - Translate a line or the whole story into a separate project. Review speaker, intent and emotion suggestions without changing direction.
-- Check a selected take against its words, inspect reported timings and pin a preferred take before regenerating.
+- Check a selected take against its words, inspect reported timings and confirm a preferred reading.
 - Arrange character tracks on a waveform timeline. Seek, reorder clips, adjust gaps or overlaps, set levels and fades, then export WAV or MP3 locally.
 
 ## Produce a story
 
-1. Paste a script, choose **Import** or **Dictate**, or try the optional sample. Use a blank line between blocks and start dialogue with a speaker name and colon. **Open studio** analyzes the script locally by default and starts a temporary project.
-2. Generate the missing takes. Audition alternatives in Direction. **Pin current take** and save to keep a default reading during regeneration. Otherwise the newest compatible recording is used.
-3. Click a waveform to seek. Use **Earlier** and **Later** to arrange clips. Negative gaps overlap the preceding clip. Lower the volume if the overlap warning appears.
-4. When every block has audio, choose a format and **Export mix**. Continue editing while the snapshot renders. Download before changing projects. On browsers supporting file sharing, **Share** opens the system picker. Otherwise attach the downloaded file manually.
+1. Paste a script, import a file, dictate, draft from an idea or try the sample. Put speakers on separate lines with a name and colon. Keep spoken hesitations in the dialogue. Write performance cues such as `[Softly]` outside quotes.
+2. Choose **MP3** or **WAV** and **Generate audio**. This requests external AI processing. The director suggests voices and delivery, then Samvaad renders the lines and mixes them locally. Listen and download before leaving. Retry unfinished lines if needed.
+3. **Edit in studio** opens the optional editor. Local analysis is available without live generation. Save voice or direction changes, then **Play story** to prepare changed lines and listen. Compare versions under Direction. Confirm and save a reading to keep it in the mix.
+4. Expand **Timeline** to seek, reorder clips or adjust levels, fades and gaps. Negative gaps overlap clips. **Export mix** renders a snapshot while you edit. **Share** uses the system picker where file sharing is supported.
+
+Mixed-language detection combines script heuristics and optional language assistance. Roman Hindi spans are chosen conservatively. Names, accents, timing and emotional interpretation still need listening review. The original script stays editable. Stage directions shape supported controls, and free-form notes are for review.
 
 ## Sarvam tools
 
@@ -31,10 +33,12 @@ Samvaad is a script-first voice production studio for storytellers, audiobook cr
 | Sarvam 105B | Draft a script from a brief or suggest speakers and delivery from script context |
 | Sarvam’s latest TTS model | Generate expressive takes and auditions |
 | [Saaras](https://docs.sarvam.ai/api/api-guides-tutorials/speech-to-text/rest-api) | Compare a take of up to 30 seconds with its script. Confidence refers to language detection. Recognition differences need listening review. |
-| [Translate](https://docs.sarvam.ai/api/api-guides-tutorials/models/sarvam-translate) | Preview up to 2,000 characters per line, using one request per line changing language |
+| [Translate](https://docs.sarvam.ai/api/api-guides-tutorials/models/sarvam-translate) | Preview up to 2,000 characters per line |
 | [Document AI](https://docs.sarvam.ai/doc-ai/parse/response-format) | Extract reading-order text from a PDF up to 4 MB, including scans |
 | [Dictate](https://docs.sarvam.ai/api/api-guides-tutorials/dictate/overview) | Record locally for up to 25 seconds and listen before sending a note for cleaned-up text |
 | [Prism](https://docs.sarvam.ai/api/token-factory/models/sarvam-prism) | Estimate whether a dialogue choice needs manual review using the line and its neighbors |
+| [Language Identification](https://docs.sarvam.ai/api-reference/text/identify-language) | Check language and script for ambiguous passages during assisted direction |
+| [Transliteration](https://docs.sarvam.ai/api-reference/text/transliterate-text) | Render selected Roman Hindi words in Devanagari for speech while retaining English spans |
 
 ## How it is built
 
@@ -61,5 +65,3 @@ This free preview runs on a trusted loopback workstation. Keep it off public net
 - Up to 16 sessions, 12 projects per session, 10,000 characters and 500 blocks per script.
 - Up to 16 pending voice jobs and 128 MiB of take audio per session, 32 pending jobs and 512 MiB overall.
 - One export per session, eight total including queued jobs. Each mix supports up to 500 clips, 200 MB of input and one hour of output. Output is 24 kHz mono, 16-bit PCM WAV or 128 kbps MP3. Large mixes require sufficient browser memory.
-
-Built with AI-assisted development using Codex.

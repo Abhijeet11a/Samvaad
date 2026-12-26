@@ -1,11 +1,12 @@
-import { useMemo, useState } from "react"
+import { Select } from "./Select"
+import { useState } from "react"
 import { Pause, Play, Plus, Trash2 } from "lucide-react"
 import { activeJob, baseVoice, castVoice, compatible, voiceLabel, type Character, type Catalog, type Project, type Line, type Job } from "./script"
 import type { Production } from "./playback"
 
 type Props = {
   project:Project, catalog:Catalog, production:Production, index:number, focused:string,
-  change:(project:Project)=>void, focus:(character:string)=>void
+  confirm:(project:Project)=>void, change:(project:Project)=>void, focus:(character:string)=>void
 }
 const names = new Intl.DisplayNames(["en"], {type:"language"})
 function languageName(code:string) {
@@ -34,14 +35,9 @@ export function AddCharacter({project,catalog,change,focus}:Props) {
 function Choice({title,value,options,onChange,empty,format}:{
   title:string,value:string,options:string[],onChange:(v:string)=>void,empty?:string,format?:(v:string)=>string
 }) {
-  const items = useMemo(()=>options.map(item =>
-    <option key={item} value={item}>{format ? format(item) : item}</option>),[options,format])
-  return <label>{title}
-    <select value={value} disabled={!options.length} onChange={e=>onChange(e.target.value)}>
-      {empty && <option value="">{empty}</option>}
-      {items}
-    </select>
-  </label>
+  const items = options.map(item=>({value:item,label:format ? format(item) : item}))
+  if (empty) items.unshift({value:"",label:empty})
+  return <div>{title}<Select aria-label={title} value={value} disabled={!options.length} onChange={onChange} options={items}/></div>
 }
 
 function Take({job,p,selected,onSelect,current,ordinal}:{
@@ -72,13 +68,20 @@ function Progress({job,p}:{job?:Job,p:Production}) {
   </div>
 }
 
-export function Controls({project,catalog,production:p,index,focused,change,focus}:Props) {
+export function Controls({project,catalog,production:p,index,focused,change,focus,confirm}:Props) {
+  const [all,setAll] = useState(false)
   const track = p.tracks[index]
   const {line,actor,history,pending,take} = track
   const cast = project.characters
   const character = cast.find(c=>c.id===focused) ?? actor
   const auditions = p.jobs.filter(job=>job.line === "audition-" + character?.id)
   const sample = auditions.find(j=>j.state==="done" && j.voice===character?.voice && j.language===character.language)
+  const language = (focused ? character?.language : line.language || character?.language)?.split("-")[0]
+  const recommended = catalog.voices.filter(v=>{
+    const tag = v.split("_")[1]
+    return v===character?.voice || tag===language || (tag==="enhi" && ["en","hi"].includes(language ?? ""))
+  })
+  const hearing = sample && p.playing?.id===sample.id && !p.playing.paused
   const shared = cast.filter(c => character && baseVoice(c.voice) === baseVoice(character.voice) && c.id !== character.id)
   const takes = history.filter(j=>j.state==="done" && j.text===line.spoken)
 
@@ -101,28 +104,33 @@ export function Controls({project,catalog,production:p,index,focused,change,focu
       </div>
       <small>Applies to all {character.name} lines</small>
       <Choice title="Default language" value={character.language} options={catalog.languages} format={languageName} onChange={language=>modify(character,{language})}/>
-      <Choice title="Voice" value={character.voice} options={catalog.voices} format={voiceLabel} onChange={voice=>modify(character,{voice})}/>
+      <div className="pair">
+        <Choice title="Select voice" value={character.voice} options={all ? catalog.voices : recommended} format={voiceLabel} onChange={voice=>modify(character,{voice})}/>
+        <button aria-label={hearing ? "Pause voice sample" : "Listen to voice"} disabled={!sample && (!p.canPrepare || auditions.some(activeJob))}
+          onClick={()=>sample ? p.play(sample) : p.prepare("audition-"+character.id)}>{hearing ? <Pause/> : <Play/>}</button>
+      </div>
+      <label><input type="checkbox" checked={all} onChange={e=>setAll(e.target.checked)}/> Show all languages</label>
       {!!shared.length && <small className="warning">Same speaker as {shared.map(c=>c.name).join(", ")}</small>}
-      <button className="outline" disabled={p.blocked || auditions.some(activeJob)} onClick={()=>p.submit(["audition-" + character.id])}>Audition voice</button>
       <Progress job={auditions[0]} p={p}/>
-      {sample && <Take job={sample} p={p} current/>}
     </section>}
     <section>
       <div className="detail">
         <span className="eyebrow">Block {String(index+1).padStart(2,"0")} only</span>
         <div className="quote">{line.spoken}</div>
       </div>
-      <label>Speaker
-        <select value={line.character || ""} onChange={e=>{update({character:e.target.value || null}); focus("")}}>
-          <option value="">Review speaker</option>
-          {cast.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
-      </label>
+      <Choice title="Speaker" value={line.character || ""} options={cast.map(c=>c.id)} empty="Review speaker"
+        format={id=>cast.find(c=>c.id===id)!.name} onChange={character=>{update({character:character || null});focus("")}}/>
       <Choice title="Language" value={line.language} options={catalog.languages} empty={actor ? "Inherit · " + languageName(actor.language) : "Inherit"} format={languageName} onChange={language=>update({language})}/>
       <div className="pair">
         <Choice title="Emotion" value={line.emotion} options={catalog.emotions} onChange={emotion=>update({emotion})}/>
         <Choice title="Vocal sound" value={line.sound} options={catalog.sounds} onChange={sound=>update({sound})}/>
       </div>
+      <button className="primary press" disabled={!actor || !!pending || (!take && !p.canPrepare)}
+        onClick={()=>take ? p.play(take) : p.prepare(line.id)}>{pending ? "Preparing…" : take && p.playing?.id===take.id && !p.playing.paused ? "Pause" : "Listen"}</button>
+      {take && <button className="outline" disabled={line.selected===take.id}
+        onClick={()=>confirm({...project,lines:project.lines.map(l=>l===line ? {...l,selected:take.id} : l)})}>{line.selected===take.id ? "Confirmed" : "Use in story"}</button>}
+      <small>{p.allowance}</small>
+      <Progress job={pending || history[0]} p={p}/>
       <details>
         <summary>Delivery settings</summary>
         {([["pace",0.5,2],["pitch",-0.5,0.5],["loudness",0.1,2.5]] as const).map(([key,min,max])=>
@@ -130,22 +138,16 @@ export function Controls({project,catalog,production:p,index,focused,change,focu
             <input type="range" min={min} max={max} step="0.05" value={line[key]} onChange={e=>update({[key]:Number(e.target.value)})}/>
           </label>)}
       </details>
-      <details open={!!line.direction} key={line.id}><summary>Direction note</summary><label>Performance notes
+      <details key={line.id}><summary>Direction note</summary><label>Performance notes
         <textarea value={line.direction ?? ""} maxLength={500} placeholder="Notes for this performance"
           onChange={e=>update({direction:e.target.value || null,selected:line.selected})}/>
       </label>
       <small>Notes are for review. Only the controls shape the audio.</small></details>
-      <button className="primary press" disabled={p.blocked || !actor || !!pending}
-        onClick={()=>p.submit([line.id],!!take)}>{pending ? "Generating…" : take ? "Regenerate take" : history[0]?.state==="failed" ? "Retry generation" : "Generate take"}</button>
-      <small>{p.allowance} {p.blocked ? "" : "Auditions and generation use Sarvam credits."}</small>
-      <Progress job={pending || history[0]} p={p}/>
-      {take && !line.selected && <>
-        <small>The story uses the latest matching take. Pin this one before regenerating to keep it in the mix.</small>
-        <button className="outline" onClick={()=>update({selected:take.id})}>Pin current take</button>
-      </>}
-      {!!takes.length && actor && <h4>Takes · {takes.length}</h4>}
+      {!!takes.length && <details><summary>Compare versions ({takes.length})</summary>
+      <button disabled={p.blocked || !actor || !!pending} onClick={()=>p.submit([line.id],true)}>Record another version</button>
       {actor && takes.map((j,i)=><Take job={j} key={j.id} ordinal={takes.length-i} p={p} current={compatible(line,actor,j)}
         selected={j.id===take?.id} onSelect={()=>update({selected:j.id})}/>)}
+      </details>}
     </section>
   </div>
 }

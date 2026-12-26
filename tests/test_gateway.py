@@ -77,3 +77,15 @@ def test_invalid_take_attachment(monkeypatch):
     monkeypatch.setattr(production, "jobs", history)
     body = {"lines": [{"selected": "take", "id": "one", "spoken": "hello"}]}
     assert client.post("/api/projects/" + str(uuid4()), headers=origin, json=body).status_code == 422
+
+
+def test_lifetime_cap_increase_preserves_previous_attempts(tmp_path, monkeypatch):
+    monkeypatch.setattr(policy, "PRIVATE", tmp_path)
+    monkeypatch.setenv("SARVAM_API_KEY", "fixture")
+    for value in ("", "-1", "0", "00", "01", "101", "unlimited", "9" * 5000):
+        monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", value)
+        assert not policy.reserve()
+    monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "1")
+    assert policy.reserve() and not policy.reserve()
+    monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "80")
+    assert policy.remaining_requests() == 79
