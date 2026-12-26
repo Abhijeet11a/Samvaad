@@ -33,6 +33,8 @@ def check(page, width):
             signed = False
             return route.fulfill(json={"ok": True})
         if path == "/api/account":
+            if signed and width < 600:
+                return route.fulfill(json=dict(signedIn=True, unlimited=True, remaining=0, limit=0, accountLimit=3000))
             return route.fulfill(json=dict(signedIn=signed, remaining=3000 if signed else 500,
                                            limit=3000 if signed else 500, accountLimit=3000))
         if path == "/api/analyze":
@@ -75,6 +77,11 @@ def check(page, width):
     opened.value.close()
     page.bring_to_front()
     expect(dialog.get_by_text("Sign out", exact=True)).to_be_visible(timeout=10000)
+    if width < 600:
+        expect(dialog.get_by_text("Unlimited account words")).to_be_visible()
+        expect(page.locator(".word-balance")).to_contain_text("Unlimited account words")
+    else:
+        expect(dialog.locator(".allowance")).to_contain_text("3,000 of 3,000")
     dialog.get_by_text("Sign out", exact=True).click()
     expect(dialog.get_by_text("Signed out.")).to_be_visible()
     page.keyboard.press("Escape")

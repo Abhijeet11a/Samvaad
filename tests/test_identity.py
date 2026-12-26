@@ -49,8 +49,8 @@ def test_google_rejects_wrong_claims(signing, changes):
 
 def test_google_returns_only_pseudonym(signing):
     raw = token(signing, email="fixture@example.invalid")
-    subject = identity.verify(raw, "nonce", signing.public_key())
-    assert len(subject) == 64 and subject == identity.verify(
+    subject, exempt = identity.verify(raw, "nonce", signing.public_key())
+    assert not exempt and len(subject) == 64 and (subject, exempt) == identity.verify(
         token(signing, email="other@example.invalid"), "nonce", signing.public_key())
     other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     with pytest.raises(jwt.InvalidSignatureError):
@@ -128,7 +128,7 @@ def test_browser_flow(browser, monkeypatch):
         assert identity.challenge(verifier) == query["code_challenge"][0]
         assert nonce == query["nonce"][0]
         calls.append(code)
-        return "b" * 64
+        return "b" * 64, False
 
     monkeypatch.setattr(identity, "exchange", exchange)
     assert browser.get(callback, params={**params, "state": "x" * 43}).headers["location"] != "/signed-in"
@@ -137,6 +137,9 @@ def test_browser_flow(browser, monkeypatch):
     assert calls == ["test"]
     assert browser.get("/api/account").json() == {"signedIn": True, "remaining": 3000, "limit": 3000, "accountLimit": 3000}
     old = browser.cookies[identity.SIGNED]
+    browser.cookies.set(identity.SIGNED, old + ".u", domain="studio.example", path="/")
+    assert not browser.get("/api/account").json()["signedIn"]
+    browser.cookies.set(identity.SIGNED, old, domain="studio.example", path="/")
     with quota.connect() as db:
         assert old not in str(db.execute("SELECT * FROM account_sessions").fetchall())
     assert browser.post("/api/logout").status_code == 200
@@ -162,7 +165,7 @@ def test_feedback_private_and_throttled(browser):
 
 def test_expiry_binding_and_account_deletion(browser, monkeypatch):
     async def exchange(*_):
-        return "c" * 64
+        return "c" * 64, False
 
     monkeypatch.setattr(identity, "exchange", exchange)
     browser.get("/api/account")
@@ -318,3 +321,48 @@ def test_metered_tools(browser, monkeypatch):
     headers["Idempotency-Key"] = str(uuid4())
     assert browser.post("/api/translate", json=data, headers=headers).status_code == 503
     assert calls == ["/translate"]
+
+@pytest.mark.parametrize("email,hd,expected", [
+    ("Owner@example.org", None, True), ("owner+alias@example.org", None, False),
+    ("member@Team.Example", "TEAM.EXAMPLE", True), ("member@team.example", None, False),
+    ("member@team.example", "other.example", False), ("team.example", "team.example", False),
+    ("a@b@team.example", "team.example", False), ("a@sub.team.example", "team.example", False),
+    ("a@team.example.evil", "team.example", False), ("a@evilteam.example", "team.example", False),
+    ("a@team.example.", "team.example", False), ("a@team.exampℓe", "team.example", False),
+    (None, "team.example", False),
+])
+def test_verified_grants(signing, monkeypatch, email, hd, expected):
+    monkeypatch.setenv("UNLIMITED_EMAIL", "owner@example.org")
+    monkeypatch.setenv("UNLIMITED_DOMAIN", "team.example")
+    raw = token(signing, email=email, hd=hd)
+    _, granted = identity.verify(raw, "nonce", signing.public_key())
+    assert granted is expected
+    with pytest.raises(ValueError):
+        identity.verify(token(signing, email=email, hd=hd, email_verified=False), "nonce", signing.public_key())
+
+
+def test_exempt_session_and_shared_limits(browser, monkeypatch):
+    async def exchange(*_):
+        return "d" * 64, True
+
+    monkeypatch.setattr(identity, "exchange", exchange)
+    browser.get("/api/account")
+    query = parse_qs(urlsplit(browser.get("/api/auth/google").headers["location"]).query)
+    result = browser.get("/api/auth/callback", params={"state": query["state"][0], "code": "test"})
+    assert result.headers["location"] == "/signed-in"
+    assert browser.get("/api/account").json()["unlimited"] is True
+    principal = "d" * 64
+    quota.charge(principal, quota.UNLIMITED, "speech", "word " * 3100)
+    with pytest.raises(identity.HTTPException) as replay:
+        quota.charge(principal, quota.UNLIMITED, "speech", "word")
+    assert replay.value.status_code == 409
+    assert quota.hold(principal, quota.UNLIMITED, "draft", 10000) == 10000
+    quota.settle(principal, quota.UNLIMITED, "draft", "sample")
+    assert quota.status(principal, True) == (3000, 3000)
+    with quota.connect() as db:
+        db.execute("UPDATE provider_budget SET attempts = 20")
+    with pytest.raises(identity.HTTPException) as stopped:
+        quota.charge(principal, quota.UNLIMITED, "next", "word")
+    assert stopped.value.status_code == 503
+    assert browser.post("/api/logout").status_code == 200
+    assert not browser.get("/api/account").json()["signedIn"]

@@ -1,4 +1,5 @@
 """Durable public allowances. A provider attempt is never refunded."""
+from enum import Enum
 import hashlib
 import os
 import re
@@ -6,6 +7,13 @@ import unicodedata
 
 from fastapi import HTTPException
 import psycopg
+
+class Grant(Enum):
+    UNLIMITED = "unlimited"
+
+
+UNLIMITED = Grant.UNLIMITED
+Access = bool | Grant
 
 UNAVAILABLE = "Generation is unavailable right now. Your script is unchanged."
 REPLAY = "This request has already been processed. Check your existing work."
@@ -156,29 +164,32 @@ def _debit(principal, signed_in, request_id, amount, partial):
             if db.execute("SELECT 1 FROM word_requests WHERE principal = %s AND request_hash = %s",
                           (principal, key)).fetchone():
                 raise HTTPException(409, REPLAY)
-            if partial:
-                amount = min(amount, limit - used)
-            if amount <= 0 or used + amount > limit:
-                raise denied(signed_in)
+            if signed_in is not UNLIMITED:
+                if partial:
+                    amount = min(amount, limit - used)
+                if amount <= 0 or used + amount > limit:
+                    raise denied(signed_in)
             db.execute("INSERT INTO word_requests (principal, request_hash, held) VALUES (%s,%s,%s)",
                        (principal, key, amount if partial else None))
-            db.execute("UPDATE word_usage SET used = used + %s WHERE principal = %s",
-                       (amount, principal))
+            # Holds are accounted for until settlement, even for exempt sessions.
+            if partial or signed_in is not UNLIMITED:
+                db.execute("UPDATE word_usage SET used = used + %s WHERE principal = %s",
+                           (amount, principal))
             return amount
     except (psycopg.Error, KeyError, ValueError):
         raise HTTPException(503, UNAVAILABLE) from None
 
 
-def charge(principal: str, signed_in: bool, request_id: str, text: str, minimum: int = 1) -> None:
+def charge(principal: str, signed_in: Access, request_id: str, text: str, minimum: int = 1) -> None:
     _debit(principal, signed_in, request_id, max(minimum, word_count(text)), False)
 
 
-def hold(principal: str, signed_in: bool, request_id: str, maximum: int) -> int:
+def hold(principal: str, signed_in: Access, request_id: str, maximum: int) -> int:
     """Reserve before requesting unknown-length provider output."""
     return _debit(principal, signed_in, request_id, maximum, True)
 
 
-def settle(principal: str, signed_in: bool, request_id: str, text: str) -> None:
+def settle(principal: str, signed_in: Access, request_id: str, text: str) -> None:
     """Only return output after settlement. Empty text cancels a failed request."""
     actual = max(1, word_count(text)) if text else 0
     key = _key(request_id)
@@ -192,9 +203,10 @@ def settle(principal: str, signed_in: bool, request_id: str, text: str) -> None:
             held = row[0]
             db.execute("UPDATE word_requests SET held = NULL WHERE principal = %s AND request_hash = %s",
                        (principal, key))
-            if actual < held:
+            refund = held if signed_in is UNLIMITED else held - actual
+            if refund > 0:
                 db.execute("UPDATE word_usage SET used = used - %s WHERE principal = %s",
-                           (held - actual, principal))
+                           (refund, principal))
     except (psycopg.Error, KeyError, ValueError):
         raise HTTPException(503, UNAVAILABLE) from None
     # Finalize oversized outputs before rejecting to prevent double settlement.

@@ -68,8 +68,13 @@ function AccountPanel({account,reload,reason}:{account?:Account,reload:()=>Promi
     {message && <p role="status">{message}</p>}
     {waiting && signedIn && <p role="status">Signed in. Your work is still open. Retry when you’re ready.</p>}
     {reason && !waiting && !message && <p role="status">{reason}</p>}
+    {account.unlimited ? <>
+      <p className="allowance"><strong>Unlimited account words</strong></p>
+      <p>Shared generation limits and request limits still apply.</p>
+    </> : <>
     <p className="allowance"><strong>{remaining.toLocaleString()}</strong> of {limit.toLocaleString()} {signedIn?"account":"guest"} words left</p>
     <p>New recordings, retakes and AI tools use your allowance. Submitted work can count even if it fails or you cancel. Listening is free. Words don’t refill.</p>
+    </>}
     {signedIn ? <>
       <p>Signing out keeps this temporary studio open. On a shared device, delete your session before leaving.</p>
       <div className="account-options">

@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import AsyncExitStack, asynccontextmanager
 from ipaddress import ip_address
+import logging
 import os
 from pathlib import Path
 import secrets
@@ -22,9 +23,19 @@ ACCOUNT = {"/api/account", "/api/auth/google", "/api/auth/callback", "/api/logou
 
 
 async def configured():
-    return (os.getenv("PUBLIC_STUDIO") == "enabled" and os.getenv("PREPAID_ONLY") == "confirmed"
-            and all(os.getenv(k, "").strip() for k in ("SARVAM_API_KEY", "SARVAM_TTS_MODEL", "DATABASE_URL"))
-            and await identity.ready() and await asyncio.to_thread(quota.ready))
+    if os.getenv("PUBLIC_STUDIO") != "enabled":
+        return False
+    if os.getenv("PREPAID_ONLY") != "confirmed" or not all(
+            os.getenv(k, "").strip() for k in ("SARVAM_API_KEY", "SARVAM_TTS_MODEL", "DATABASE_URL")):
+        stage = "provider configuration"
+    elif not await identity.ready():
+        stage = "identity"
+    elif not await asyncio.to_thread(quota.ready):
+        stage = "quota"
+    else:
+        return True
+    logging.getLogger("uvicorn.error").warning("Studio locked during %s check", stage)
+    return False
 
 
 @asynccontextmanager

@@ -9,7 +9,7 @@ let discarded = false
 export const publicStudio = typeof document !== "undefined" &&
   document.querySelector<HTMLMetaElement>('meta[name="samvaad-mode"]')?.content === "public"
 const credentials = publicStudio ? "same-origin" : "omit"
-export type Account = {signedIn:boolean, remaining:number, limit:number, accountLimit:number}
+export type Account = {signedIn:boolean, unlimited?:boolean, remaining:number, limit:number, accountLimit:number}
 let checking:Promise<Account>|undefined
 let initialized = false
 
@@ -29,7 +29,8 @@ export async function accountRequest(path:"account"|"feedback"|"logout", method:
 
 export function readAccount():Promise<Account> {
   return checking ??= accountRequest("account","GET").then(data=>{
-    if (typeof data.signedIn !== "boolean" || !Number.isSafeInteger(data.remaining) ||
+    if ((data.unlimited !== undefined && (data.unlimited !== true || data.signedIn !== true)) ||
+        typeof data.signedIn !== "boolean" || !Number.isSafeInteger(data.remaining) ||
         !Number.isSafeInteger(data.accountLimit) || data.accountLimit<1 || !Number.isSafeInteger(data.limit) || data.remaining<0 || data.remaining>data.limit) {
       throw Error("Could not confirm your free allowance.")
     }

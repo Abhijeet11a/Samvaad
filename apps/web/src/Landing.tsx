@@ -134,7 +134,8 @@ export function Landing(p:Props) {
                   onChange={e=>{markDirty(true);setForm({...form,[key]:e.target.value})}}/></label>)}
             </div>}
             {p.account && <div className="word-balance">
-              <span>{p.account.remaining.toLocaleString()} free {p.account.remaining===1?"word":"words"} left</span>
+              {p.account.unlimited ? <span>Unlimited account words</span> :
+                <span>{p.account.remaining.toLocaleString()} free {p.account.remaining===1?"word":"words"} left</span>}
               {p.account.remaining===0 && !p.account.signedIn && <span>Sign in with Google for a separate allowance.</span>}
             </div>}
             <div className="meta"><span>{hosted ? "Browser-only preview. Sign-in and audio generation are unavailable." : generating ? (p.live?"Drafting sends this brief to Sarvam.":"AI writing unavailable. Try again later.") :

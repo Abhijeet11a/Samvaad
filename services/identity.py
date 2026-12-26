@@ -3,6 +3,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import logging
 from ipaddress import ip_address, ip_network
 import os
 import re
@@ -43,7 +44,13 @@ def _check():
 async def ready():
     try:
         return await asyncio.to_thread(_check)
-    except (psycopg.Error, OSError, ValueError, KeyError, RuntimeError):
+    except (psycopg.Error, OSError, ValueError, KeyError, RuntimeError) as exc:
+        # Never log database messages, connection strings or credentials.
+        category = next((label for label in ("timeout", "certificate", "authentication", "endpoint",
+                                             "unsupported", "resolve", "password", "channel binding")
+                         if label in str(exc).lower()), "other")
+        logging.getLogger("uvicorn.error").warning("Identity startup failed: %s (%s, %s)",
+                                                   type(exc).__name__, getattr(exc, "sqlstate", None), category)
         return False
 
 
@@ -57,7 +64,9 @@ def _opaque(kind, raw):
 
 def _cookie(request, name):
     raw = request.cookies.get(name, "")
-    return _digest(raw) if re.fullmatch(r"[A-Za-z0-9_-]{43}", raw) else ""
+    # The stored hash covers the entire token, including the optional grant.
+    pattern = r"[A-Za-z0-9_-]{43}(?:[.]u)?" if name == SIGNED else r"[A-Za-z0-9_-]{43}"
+    return _digest(raw) if re.fullmatch(pattern, raw) else ""
 
 
 def _network(request):
@@ -112,10 +121,12 @@ def _resolve(request, response=None):
         if signed and not account and response is not None:
             response.delete_cookie(SIGNED, **COOKIE)
         request.state.browser_id = browser
+        if account and request.cookies[SIGNED].endswith(".u"):
+            return account, quota.UNLIMITED
         return account or _opaque("guest", browser), bool(account)
 
 
-async def authenticate(request: Request) -> tuple[str, bool]:
+async def authenticate(request: Request) -> tuple[str, quota.Access]:
     return await asyncio.to_thread(_resolve, request)
 
 
@@ -128,6 +139,9 @@ async def browser_id(request: Request) -> str:
 @router.get("/account")
 def account(request: Request, response: Response):
     principal, signed = _resolve(request, response)
+    if signed is quota.UNLIMITED:
+        return {"signedIn": True, "unlimited": True, "remaining": 0, "limit": 0,
+                "accountLimit": quota.account_limit()}
     remaining, limit = quota.status(principal, signed)
     return {"signedIn": signed, "remaining": remaining, "limit": limit, "accountLimit": quota.account_limit()}
 
@@ -166,7 +180,16 @@ def verify(raw, nonce, key):
             or not isinstance(claims["nonce"], str) or not secrets.compare_digest(claims["nonce"], nonce)
             or not isinstance(claims["sub"], str) or not 1 <= len(claims["sub"]) <= 255):
         raise ValueError("Invalid identity.")
-    return _opaque("google", claims["sub"])
+    email = claims.get("email")
+    exempt = False
+    if isinstance(email, str) and email.isascii() and re.fullmatch(r"[^@\s]+@[^@\s]+", email):
+        email = email.lower()
+        domain = os.getenv("UNLIMITED_DOMAIN", "").lower()
+        hd = claims.get("hd")
+        exempt = (email == os.getenv("UNLIMITED_EMAIL", "").lower() or
+                  (email.split("@")[1] == domain and isinstance(hd, str)
+                   and hd.isascii() and hd.lower() == domain))
+    return _opaque("google", claims["sub"]), exempt
 
 
 async def exchange(code, verifier, nonce):
@@ -221,10 +244,10 @@ async def callback(request: Request):
     if not await asyncio.to_thread(_claim, browser, digest):
         return bad
     try:
-        principal = await exchange(params["code"], _opaque("pkce", state), _opaque("nonce", state))
+        principal, exempt = await exchange(params["code"], _opaque("pkce", state), _opaque("nonce", state))
     except (httpx.HTTPError, jwt.PyJWTError, KeyError, TypeError, ValueError, OSError):
         return bad
-    raw = secrets.token_urlsafe(32)
+    raw = secrets.token_urlsafe(32) + (".u" if exempt else "")
     if not await asyncio.to_thread(_finish, browser, digest, principal, raw):
         return bad
     response = RedirectResponse("/signed-in", 303, headers={"Referrer-Policy": "no-referrer"})
