@@ -4,6 +4,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from ipaddress import ip_address
 import logging
 import os
+import re
 from pathlib import Path
 import secrets
 
@@ -150,7 +151,7 @@ def create_app(web: Path):
 
     @app.get("/")
     @app.get("/{page}")
-    async def frontend(page: str = ""):
+    async def frontend(request: Request, page: str = ""):
         if "." in page:
             return JSONResponse({"detail": "Not found"}, 404)
         html = (web / "index.html").read_text(encoding="utf8")
@@ -158,6 +159,11 @@ def create_app(web: Path):
             html = html.replace("<head>", '<head><meta name="samvaad-mode" content="public">', 1)
             if os.getenv("PAUSE_GOOGLE_AUTH") == "1":
                 html = html.replace("<head>", '<head><meta name="auth-paused" content="true">', 1)
+        verification = os.getenv("GOOGLE_SITE_VERIFICATION", "")
+        if (request.url.path == "/" and "https://" + request.headers.get("host", "") == os.getenv("PUBLIC_ORIGIN")
+                and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", verification)):
+            tag = f'<meta name="google-site-verification" content="{verification}" />'
+            html = html.replace("<head>", "<head>" + tag, 1)
         return HTMLResponse(html, headers={
             "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; "

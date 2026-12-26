@@ -238,6 +238,23 @@ def test_identity_readiness_and_retention(browser, monkeypatch):
             assert not identity._check()
 
 
+def test_verification_only_on_configured_homepage(tmp_path, monkeypatch):
+    from services.hosted import create_app
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<head></head><body></body>")
+    client = TestClient(create_app(tmp_path), base_url=ORIGIN, follow_redirects=False)
+    monkeypatch.delenv("GOOGLE_SITE_VERIFICATION", raising=False)
+    assert "google-site-verification" not in client.get("/").text
+    monkeypatch.setenv("GOOGLE_SITE_VERIFICATION", "fixture_123-abc")
+    home = client.get("/")
+    assert home.status_code == 200
+    assert '<head><meta name="google-site-verification" content="fixture_123-abc" /></head>' in home.text
+    assert "google-site-verification" not in client.get("/sample").text
+    assert "google-site-verification" not in client.get("/", headers={"host": "other.example"}).text
+    monkeypatch.setenv("GOOGLE_SITE_VERIFICATION", '"><script>')
+    assert "google-site-verification" not in client.get("/").text
+
+
 def test_paused_auth(tmp_path, monkeypatch):
     from services.hosted import create_app
     (tmp_path / "assets").mkdir()
