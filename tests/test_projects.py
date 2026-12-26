@@ -22,6 +22,44 @@ def scene(text, **extra):
                 mode="local", title="Scene", **extra)
 
 
+def test_automatic_performance_preserves_authored_words(client):
+    text = ('Mira: [Softly] Hmm… tum kahan ho? [Pause] The train is here.\n'
+            'Kabir: [Angrily] Uh… wait!\nMira: [Laughs] Sure.\n'
+            'Mira: [Whispering] Say “[Softly]” out loud.\n“Right?”')
+    project = client.post("/projects", json=scene(text, automatic=True)).json()
+    assert project["text"] == text
+    a, b, c, d, e = project["lines"]
+    assert a["spoken"] == "Hmm… tum kahan ho? … The train is here."
+    assert a["loudness"] < 1 and a["pace"] < 1
+    assert b["emotion"] == "angry" and b["spoken"] == "Uh… wait!"
+    assert c["sound"] == "LAUGH" and c["spoken"] == "Sure."
+    assert d["emotion"] == "whisper" and d["spoken"] == "Say “Softly” out loud."
+    assert e["character"] and a["character"] == c["character"]
+    assert "_enhi_" in project["characters"][0]["voice"] and c["language"] == "en-IN"
+
+
+def test_native_languages_and_standalone_cue(client):
+    text = "[Whispering]\nMira: வணக்கம்\nDev: নমস্কার\nMira: धन्यवाद"
+    project = client.post("/projects", json=scene(text, automatic=True)).json()
+    a, b, c = project["lines"]
+    assert a["spoken"] == "வணக்கம்" and a["emotion"] == "whisper"
+    assert [p["language"] for p in project["characters"]] == ["ta-IN", "bn-IN"]
+    assert a["character"] == c["character"] and c["language"] == "hi-IN"
+    assert "".join(line["text"] for line in project["lines"]) == text
+
+
+def test_alternate_for_normalized_performance_preserves_source(client):
+    data = scene("[Softly] Mira: tum kahan ho? [Pause] I'm here.\nDev: Yes.", automatic=True)
+    data["blocks"][0].update(language_hint="hi-IN", pronunciation="तुम कहाँ हो? … I'm here.")
+    source = client.post("/projects", json=data).json()
+    first = source["lines"][0]
+    assert first["spoken"] == "तुम कहाँ हो? … I'm here."
+    draft = client.post("/alternate", json=dict(project=source["id"], revision=1,
+        lines=[dict(id=first["id"], text="Where are you? I'm here.", language="en-IN")])).json()
+    assert draft["text"] == "Mira: Where are you? I'm here.\nDev: Yes."
+    assert client.get("/projects/" + source["id"]).json() == source
+
+
 def test_bilingual_cast(client):
     assert len(set(VOICES)) == 222 and len(LANGUAGES) == 11
     body = scene("Mira: नमस्ते।\nMira: Good morning.\nKabir: Hello!\n“Where?”")

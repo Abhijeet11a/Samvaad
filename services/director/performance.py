@@ -1,0 +1,102 @@
+"""Conservative local direction. Authored spans are never replaced."""
+import re
+
+from services.policy import EMOTIONS
+
+STAGE = re.compile(r"\[(softly|angrily|whispering|laughs?|pause|sighs?|sadly|happily|shouting|crying|coughs?)\]", re.I)
+TOKEN = re.compile(r'''“[^”]*”|"[^"]*"|‘[^’]*’|(?<!\w)'[^']*'|''' + STAGE.pattern, re.I)
+SCRIPT = re.compile(r"[\u0900-\u0d7f]")
+SCRIPTS = ("hi", "bn", "pa", "gu", "od", "ta", "te", "kn", "ml")
+# Conservative span selection protects English words, names and vocal fillers.
+HINDI = set("""namaste arre arey arrey haan han nahi nahin kya kyun kyu kaise kahan
+kab kaun mera meri mere tum tumhe tumhara tumhari tumse main mujhe hum ham aap
+hai hain ho hoon hun tha thi theek thik ji yaar accha achha acha chalo karo
+raha rahi rahe jao aao abhi bahut bohot jaldi gaya gayi jaana
+aaj kal yeh woh bhi toh lekin bilkul bas suno ruko mat daro kuch sach
+phir milte dhanyavaad shukriya dil pyaar ghar ka ki ke ko se mein par
+chal chalte chali ja na aa aaya aayi aapko hoga hogi samajh
+bolo batao tumko mujhse thoda der ruk bhai dost""".split())
+AMBIGUOUS = set("main par bas han ho mat ka ki ke se ji aa na ja hum ham der hun kal".split())
+ANCHORS = HINDI - AMBIGUOUS
+WORD = re.compile(r"[A-Za-z]+(?:['’][A-Za-z]+)*")
+
+
+def hindi_spans(text):
+    spans, start, end = [], None, 0
+    for m in WORD.finditer(text):
+        if m[0].lower() not in HINDI:
+            start = None
+            continue
+        if start is None or not text[end:m.start()].isspace():
+            start = m.start()
+        end = m.end()
+        if spans and spans[-1][0] == start:
+            spans[-1] = (start, end)
+        elif m[0].lower() in ANCHORS:
+            spans.append((start, end))
+    return spans
+
+
+def language(text):
+    native = SCRIPT.search(text)
+    if native:
+        code = SCRIPTS[(ord(native[0]) - 0x900) // 128]
+        if code == "hi" and re.search(r"(?:आहे|माझे|तुम्ही|आम्ही|नाही|काय|मला)", text):
+            code = "mr"
+        return code + "-IN"
+    return "hi-IN" if hindi_spans(text) else "en-IN"
+
+
+def speech(text, speaker):
+    cues = []
+
+    def render(match):
+        if not match[1]:
+            return match[0].replace("[", "").replace("]", "")
+        cue = match[1].lower()
+        cues.append(cue)
+        return "…" if cue == "pause" else ""
+
+    spoken = TOKEN.sub(render, text).strip()
+    if speaker:
+        label = re.escape(speaker)
+        if speaker == "Narrator":
+            label = "(?:Narrator|Narration|कथावाचक|Scene|दृश्य)"
+        spoken = re.sub(r"^((?:…\s*)*)" + label + r"\s*(?::|\r?\n)\s*", r"\1", spoken, count=1, flags=re.I)
+    return spoken.strip(), cues
+
+
+def delivery(spoken, cues, direction, previous):
+    explicit = {"angrily": "angry", "whispering": "whisper", "sadly": "sad",
+                "happily": "happy", "shouting": "shout", "crying": "sad"}
+    sounds = {"laugh": "LAUGH", "laughs": "LAUGH", "crying": "CRY",
+              "sigh": "SIGH", "sighs": "SIGH", "cough": "COUGH", "coughs": "COUGH"}
+    sound = next((sounds[c] for c in cues if c in sounds), "none")
+    suggestion = (direction or "").partition(":")[0].strip().lower()
+    emotion = next((explicit[c] for c in cues if c in explicit), None)
+    if not emotion and suggestion in EMOTIONS:
+        emotion = suggestion
+    hesitation = re.match(r'^[“"\s]*(?:uh+|um+|hm+)\b', spoken, re.I)
+    if not emotion:
+        if sound == "LAUGH" or re.search(r"\b(?:wonderful|great|hooray|khush)\b", spoken, re.I):
+            emotion = "happy"
+        elif re.search(r"\b(?:afraid|terrified|scared|darr)\b", spoken, re.I):
+            emotion = "fear"
+        elif re.search(r"\b(?:sorry|sad|miss you|udaas)\b", spoken, re.I):
+            emotion = "sad"
+        elif hesitation and "?" in spoken:
+            emotion = "confused"
+        else:
+            emotion = "neutral"
+    soft = "softly" in cues or "whispering" in cues
+    response = previous and previous.spoken.rstrip('”" ').endswith("?")
+    phrasing = ("Leave room for the hesitation" if hesitation else
+                "Answer the preceding question" if response else
+                "Continue the thought" if previous else "Set the scene")
+    note = direction or f"{emotion}: {phrasing}."
+    if cues:
+        note = (", ".join(cues).capitalize() + ". " + note)[:500]
+    return dict(emotion=emotion, sound=sound, direction=note,
+                loudness=.82 if soft else 1,
+                pace=.92 if soft or hesitation or emotion == "sad" else
+                     1.06 if emotion in ("angry", "shout") else 1)

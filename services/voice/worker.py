@@ -203,14 +203,14 @@ def convert(job, text):
 
 def request_audio(job, text, stop):
     if not os.getenv("SARVAM_TTS_MODEL") or not os.getenv("SARVAM_API_KEY"):
-        raise Failure("Configure synthesis credentials locally.")
+        raise Failure("Voice generation is not configured.")
     for attempt in range(2):
         if stop.is_set():
-            raise Failure("Interrupted. Check usage before retrying.")
+            raise Failure("Voice generation was interrupted.")
         if get_job(job["id"])["state"] != "running":
             raise Failure("Cancelled.")
         if not reserve():
-            raise Failure("Live requests are disabled or the request budget is exhausted.")
+            raise Failure("Voice generation is currently unavailable. Your script is unchanged.")
         try:
             return convert(job, text)
         except Exception as exc:
@@ -221,8 +221,8 @@ def request_audio(job, text, stop):
             if status == 429:
                 raise Failure("Rate limited. Try again later.") from None
             if status == 402:
-                raise Failure("Provider credits exhausted.") from None
-            raise Failure("Synthesis failed. Check usage before retrying.") from None
+                raise Failure("Voice generation is temporarily unavailable.") from None
+            raise Failure("Voice generation failed. Try again later.") from None
 
 
 def synthesize(job, stop):

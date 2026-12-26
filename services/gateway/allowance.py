@@ -8,5 +8,5 @@ from services import policy
 
 async def reserve():
     if not await to_thread(policy.reserve):
-        raise HTTPException(403, "Live requests disabled or allowance exhausted.")
+        raise HTTPException(403, "AI tools are temporarily unavailable. Your script is unchanged.")
     return os.environ["SARVAM_API_KEY"]

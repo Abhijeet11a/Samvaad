@@ -11,6 +11,7 @@ from services.sessions import Vault
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from services.policy import LANGUAGES, EMOTIONS, VOICES, SOUNDS
+from services.director.performance import delivery, language, speech
 
 vault = Vault("CREATE TABLE projects(id TEXT PRIMARY KEY,title TEXT,doc TEXT)")
 store = vault.transaction
@@ -53,6 +54,8 @@ class Block(Model):
     kind: Kind
     direction: str | None = Field(max_length=500)
     speaker: Name | None
+    language_hint: str | None = None
+    pronunciation: str | None = Field(default=None, max_length=10000)
 
 
 class Script(Model):
@@ -62,6 +65,8 @@ class Script(Model):
 
 
 class Analysis(Script):
+    automatic: bool = False
+    language_fallback: bool = False
     blocks: list[Block] = Field(min_length=1, max_length=500)
     id: Identifier | None = None
     revision: int | None = None
@@ -138,22 +143,16 @@ def get(key: Identifier):
         return load(db, key)
 
 
-def cast(name, language, roster):
+def cast(name, language, roster, bilingual=False):
     used = {c.voice for c in roster}
     bases = {voice.split("_")[0] for voice in used}
     style = "narration" if name == "Narrator" else "conversation"
     def cost(v):
-        return (v in used, v.split("_")[0] in bases, f"_{language[:2]}_" not in v, style not in v)
+        return (v in used, v.split("_")[0] in bases, bilingual and "_enhi_" not in v,
+                f"_{language[:2]}_" not in v, style not in v)
     colors = ["#efb365", "#81cec1", "#e7a4b3", "#acb7ff", "#a9d58b"]
     return Character(name=name, language=language, voice=min(VOICES, key=cost),
                      color=colors[len(roster) % len(colors)])
-
-
-def speech(block):
-    text = block.text.strip()
-    if block.speaker:
-        text = re.sub(r"^" + re.escape(block.speaker) + r"\s*(?::|\r?\n)\s*", "", text, count=1, flags=re.I)
-    return text
 
 
 @app.post("/projects")
@@ -171,23 +170,31 @@ def create(data: Analysis):
         if old:
             for line in old.lines:
                 prior[line.text.strip()].append(line)
-        lines = []
+        lines, prepared = [], []
+        languages = defaultdict(set)
         for block in data.blocks:
             if not block.text.strip():
                 raise HTTPException(422, "Empty script block.")
-            spoken = speech(block)
-            lang = "hi-IN" if re.search(r"[\u0900-\u097f]", spoken) else "en-IN"
+            original, cues = speech(block.text, block.speaker)
+            spoken = block.pronunciation or original
+            lang = block.language_hint if block.language_hint in LANGUAGES else language(spoken)
             name = (block.speaker or "").strip()
+            if data.automatic and not name:
+                name = "Narrator"
+            languages[name.casefold()].add(lang)
+            if lang == "hi-IN" and re.search("[a-zA-Z]", spoken):
+                languages[name.casefold()].add("en-IN")
+            prepared.append((block, spoken, cues, lang, name))
+        for block, spoken, cues, lang, name in prepared:
             member = names.get(name.casefold())
             if name and not member:
                 if len(roster) >= 500:
                     raise HTTPException(422, "Use at most 500 characters.")
-                member = cast(name, lang, roster)
+                member = cast(name, lang, roster, {"hi-IN", "en-IN"} <= languages[name.casefold()])
                 roster.append(member)
                 names[name.casefold()] = member
             previous = prior[block.text.strip()]
-            cue = (block.direction or "").partition(":")[0].strip().lower()
-            emotion = cue if cue in EMOTIONS else "neutral"
+            settings = delivery(spoken, cues, block.direction, lines[-1] if lines else None)
             if previous:
                 line = previous.popleft()
                 line.text = block.text
@@ -197,14 +204,13 @@ def create(data: Analysis):
                     line.spoken = spoken
                     line.selected = None
                 if block.direction and not line.manual_note:
-                    line.direction = block.direction
-                if cue in EMOTIONS and not line.manual_emotion and line.emotion != emotion:
-                    line.emotion = emotion
+                    line.direction = settings["direction"]
+                if block.direction and not line.manual_emotion and line.emotion != settings["emotion"]:
+                    line.emotion = settings["emotion"]
                     line.selected = None
             else:
                 line = Line(text=block.text, spoken=spoken, kind=block.kind,
-                            emotion=emotion,
-                            character=member.id if member else None, direction=block.direction,
+                            **settings, character=member.id if member else None,
                             language="" if member and member.language == lang else lang)
             lines.append(line)
         project = Project(id=old.id if old else str(uuid4()), revision=old.revision if old else 0,
@@ -260,8 +266,13 @@ def alternate(data: Alternate):
             # Replace only the spoken suffix, even if the speaker name is repeated.
             start = line.text.rstrip().rfind(line.spoken)
             if start < 0 or not line.spoken or line.text.rstrip()[start:] != line.spoken:
-                raise HTTPException(422, "Reanalyze the source before translating edited speech.")
-            line.text = line.text[:start] + text + line.text[start+len(line.spoken):]
+                # Normalized pronunciation and inline cues need not be a literal
+                # suffix. Rebuild only this alternate's line, preserving its cast.
+                actor = next((c for c in draft.characters if c.id == line.character), None)
+                prefix = actor.name + ": " if actor and line.kind == "dialogue" else ""
+                line.text = prefix + text + line.text[len(line.text.rstrip()):]
+            else:
+                line.text = line.text[:start] + text + line.text[start+len(line.spoken):]
             line.spoken = text
             line.language = change.language
         draft.text = "".join(line.text for line in draft.lines)

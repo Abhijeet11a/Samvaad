@@ -1,5 +1,6 @@
 """Exercise assisted editing with synthetic media and a local mocked provider."""
 from io import BytesIO
+import json
 from unittest.mock import AsyncMock
 from uuid import uuid4
 import wave
@@ -59,6 +60,68 @@ def test_writing_is_a_metered_preview(provider):
     assert requests[0].url.path == "/v2/chat/completions"
     assert client.post("/api/write", json=brief).status_code == 403
     assert len(requests) == 1
+
+
+def analyze_mixed(monkeypatch):
+    from services.director.script import split_script
+    monkeypatch.setenv("SAMVAAD_SERVICE_TOKEN", "fixture")
+    text = "Mira: [Softly] Hmm… tum kahan ho? The train is here.\n" * 2
+
+    async def director(self, url, **kwargs):
+        if url.endswith("/analyze"):
+            return httpx.Response(200, request=httpx.Request("POST", url), json={
+                "mode": "sarvam", "blocks": [b.model_dump() for b in split_script(text)]})
+        return await self.request("POST", url, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", director)
+    response = client.post("/api/analyze", json={"text": text, "mode": "sarvam"})
+    assert response.status_code == 200
+    assert "".join(b["text"] for b in response.json()["blocks"]) == text
+    return response.json()
+
+
+def test_language_enrichment_separates_spans_and_reuses_results(provider, monkeypatch):
+    requests, responses = provider
+    monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "7")
+    responses.extend([{"language_code": "hi-IN", "script_code": "Latn"},
+                      {"transliterated_text": "तुम कहाँ हो"}])
+    result = analyze_mixed(monkeypatch)
+    for b in result["blocks"]:
+        assert b["language_hint"] == "hi-IN"
+        assert b["pronunciation"] == "Hmm… तुम कहाँ हो? The train is here."
+    assert [r.url.path for r in requests] == ["/text-lid", "/transliterate"]
+    assert json.loads(requests[1].content) == {
+        "input": "tum kahan ho", "source_language_code": "en-IN", "target_language_code": "hi-IN"}
+    assert policy.remaining_requests() == 4
+
+
+@pytest.mark.parametrize("reply", [429, {"transliterated_text": "<shout>rewritten"}])
+def test_language_failure_falls_back_without_rewriting(provider, monkeypatch, reply):
+    requests, responses = provider
+    monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "7")
+    responses.extend([{"language_code": "hi-IN", "script_code": "Latn"}, reply])
+    result = analyze_mixed(monkeypatch)
+    assert result["language_fallback"] and len(requests) == 2
+    assert all("pronunciation" not in b for b in result["blocks"])
+
+
+def test_language_assistance_leaves_room_for_voice(provider, monkeypatch):
+    monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "3")
+    result = analyze_mixed(monkeypatch)
+    assert not provider[0] and policy.remaining_requests() == 2
+    assert all("pronunciation" not in b for b in result["blocks"])
+
+
+def test_english_dominant_mixed_line_checks_hindi_clause_only(provider, monkeypatch):
+    requests, replies = provider
+    monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "7")
+    replies.extend([{"language_code": "en-IN", "script_code": "Latn"},
+                    {"language_code": "hi-IN", "script_code": "Latn"},
+                    {"transliterated_text": "तुम कहाँ हो"}])
+    result = analyze_mixed(monkeypatch)
+    assert [r.url.path for r in requests] == ["/text-lid", "/text-lid", "/transliterate"]
+    assert json.loads(requests[1].content)["input"] == "tum kahan ho"
+    assert result["blocks"][0]["pronunciation"] == "Hmm… तुम कहाँ हो? The train is here."
 
 
 def test_incomplete_draft_is_not_returned(provider):

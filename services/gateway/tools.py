@@ -27,10 +27,10 @@ async def provider():
                                      timeout=40, verify=production.LOCAL_CONTEXT) as client:
             yield client
     except (httpx.TimeoutException, TimeoutError):
-        raise HTTPException(504, "Sarvam timed out. Check usage before retrying.") from None
+        raise HTTPException(504, "Sarvam timed out. Try again later.") from None
     except httpx.HTTPStatusError as exc:
         code = exc.response.status_code
-        messages = {402: "Provider credits exhausted.", 429: "Provider rate limit reached.",
+        messages = {402: "AI tools are temporarily unavailable.", 429: "Provider rate limit reached.",
                     403: "Provider access unavailable.", 401: "Provider authorization failed."}
         raise HTTPException(code if code in messages else 502,
                             messages.get(code, "Sarvam rejected the request.")) from None
@@ -63,7 +63,7 @@ async def translate(data: Translation, request: Request):
         raise HTTPException(422, "Check dialogue, language and length before translating.")
     needed = sum(line.language != data.target for line in data.lines)
     if needed > (await asyncio.to_thread(remaining_requests) or 0):
-        raise HTTPException(403, f"Translation needs {needed} live requests. Select fewer lines.")
+        raise HTTPException(403, "Translation is unavailable for this selection. Try fewer lines or return later.")
     lines = []
     async with provider() as client:
         for line in data.lines:
