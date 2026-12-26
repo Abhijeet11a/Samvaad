@@ -143,12 +143,14 @@ function Studio() {
   },[])
 
   async function list() {
+    if (import.meta.env.VITE_HOSTED_LOCKED) return
     try {
       await Promise.all([api<typeof projects>("projects").then(setProjects),api<Catalog>("catalog").then(setCatalog)])
     } catch (e) { setError((e as Error).message) }
   }
 
   async function refresh() {
+    if (import.meta.env.VITE_HOSTED_LOCKED) return
     try {
       const response = await apiFetch("/api/status",{signal:AbortSignal.timeout(6000)})
       if (!response.ok) throw Error()
@@ -268,6 +270,7 @@ function Studio() {
 
   async function removeSession() {
     if (!window.confirm("Delete all scripts, takes and pending work in this session? This cannot be undone.")) return
+    if (import.meta.env.VITE_HOSTED_LOCKED) { window.location.replace("/"); return }
     active.current?.abort()
     production.stop()
     setSaving(true)
@@ -316,7 +319,7 @@ function Studio() {
   const projectsMenu = !!projects.length && (path!=="/studio" || projects.length>1) && <Select disabled={locked} aria-label="Open project"
     value={path==="/studio" ? project?.id || "" : ""} onChange={id=>{if(id) void open(id)}}
     options={[{value:"",label:"Session scripts"},...projects.map(item=>({value:item.id,label:item.title}))]}/>
-  const tools = <>
+  const tools = import.meta.env.VITE_HOSTED_LOCKED ? null : <>
     <button type="button" disabled={locked} onClick={()=>setTool("Import script")}><FileUp/>Import</button>
     <button type="button" disabled={locked} onClick={()=>setTool("Dictate")}><Mic/>Dictate</button>
     {projectsMenu}

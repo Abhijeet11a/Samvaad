@@ -50,10 +50,23 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build --target studio -t studio-check .
-      - run: docker build -t preview-check .
+      - run: docker build --target preview -t preview-check .
       - name: Verify preview isolation
         run: |
           docker run -d --name preview -p 127.0.0.1:8080:8080 preview-check
           curl --retry 5 --retry-all-errors -fsS http://127.0.0.1:8080/ -o /tmp/preview.html
           cmp /tmp/preview.html preview/index.html
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/session)" = 404
+
+      - name: Check Render entry point under free-tier limits
+        run: |
+          docker build --target production -t hosted-check .
+          docker run -d --name hosted --memory=512m --cpus=0.1 --pids-limit=64 \
+            -e PORT=9876 -e SARVAM_API_KEY=fixture -e SAMVAAD_LIVE_REQUESTS=150 \
+            -p 127.0.0.1:9876:9876 hosted-check
+          base=http://127.0.0.1:9876
+          curl --retry 6 --retry-all-errors -fsS "$base/healthz" | grep -F '"live":false'
+          curl -fsS "$base/how-it-works" | grep -F '/assets/'
+          for path in session analyze dictate projects; do
+            test "$(curl -s -X POST -o /dev/null -w '%{http_code}' "$base/api/$path")" = 403
+          done

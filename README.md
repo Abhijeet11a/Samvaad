@@ -68,7 +68,9 @@ This free preview runs on a trusted loopback workstation. Keep it off public net
 
 ## Hosting
 
-[Public read-only preview](https://abhijeet11a.github.io/Samvaad/) serves only the sample page from the gh-pages branch. The default Docker target serves the same file on port 8080. It has no API proxy and requires no secrets.
+[Public read-only preview](https://abhijeet11a.github.io/Samvaad/) serves only the sample page from the gh-pages branch. The explicit Docker target `preview` serves the same file on port 8080. It has no API proxy and requires no secrets.
+
+For Render select Web Service, Docker, main, Free, repository root, Dockerfile path `./Dockerfile`, build context `.`, health check `/healthz` and manual deployment. Leave Docker Command, pre-deploy command and secrets empty. The final `production` target runs `python -m services.hosted` on Render's PORT (default 10000). One non-root worker serves the compiled app and assets. The app supports in-browser text and sample inspection only. Health returns `{"status":"ok","live":false}`. All /api requests are denied and private service modules stay dormant. No environment switch unlocks them.
 
 The private integration target (`docker build --target studio -t samvaad-studio .`) packages the compiled web app and existing Python services for integration testing. Its default command binds only the gateway to loopback. It does not launch a public studio. Keep the local launcher on loopback.
 

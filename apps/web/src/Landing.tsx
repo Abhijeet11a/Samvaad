@@ -46,6 +46,7 @@ export function Landing(p:Props) {
   useLandingMotion(root,create,info)
   useEffect(()=>{ if (info) dialog.current?.showModal() },[info])
   useEffect(()=>()=>request.current?.abort(),[])
+  const hosted = !!import.meta.env.VITE_HOSTED_LOCKED
   const pending = writing || p.busy
   const value = create ? draft ?? form.idea : p.text
   const max = create && draft===undefined ? 2000 : limit
@@ -93,7 +94,7 @@ export function Landing(p:Props) {
         <div className="headline"><h1>Give your script a <em>voice.</em></h1>
           <p>Turn dialogue and narration into a complete audio story.</p></div>
         <div className="modes" role="group" aria-label="Script source">
-          {[false,true].map(option=><button key={String(option)} disabled={pending} aria-pressed={create===option}
+          {[false,true].map(option=><button key={String(option)} disabled={pending || (hosted && option)} aria-pressed={create===option}
             onClick={()=>{setCreate(option);setProblem("")}}>{option?<Sparkles/>:<FileText/>}{option?"Create a new script":"Use an existing script"}</button>)}
         </div>
         <div className="composer" onPointerMove={e=>{
@@ -119,7 +120,7 @@ export function Landing(p:Props) {
                 <input autoComplete="off" maxLength={i?400:80} placeholder={["Mystery","Two friends","Quiet, intimate"][i]} disabled={pending} value={form[key]}
                   onChange={e=>{markDirty(true);setForm({...form,[key]:e.target.value})}}/></label>)}
             </div>}
-            <div className="meta"><span>{generating ? (p.live?"Drafting sends this brief to Sarvam.":"AI writing unavailable. Try again later.") :
+            <div className="meta"><span>{hosted ? "Browser-only preview. Sign-in and audio generation are unavailable." : generating ? (p.live?"Drafting sends this brief to Sarvam.":"AI writing unavailable. Try again later.") :
               !create && (p.live ? "Generating sends script and direction to Sarvam for AI processing." :
                 "Audio generation unavailable. You can still edit in the studio.")}</span>
               <span role={count>max?"alert":undefined}>{count.toLocaleString()} / {max.toLocaleString()}</span></div>
@@ -138,7 +139,7 @@ export function Landing(p:Props) {
         </div>
         <div className="below">
           {(problem || p.error) && <p role="alert">{problem || p.error}</p>}
-          <div>{!create && <button disabled={pending} onClick={()=>replace(sample)}><BookOpen/>Try a sample</button>}{!create && !!p.text.trim() && <button disabled={pending} onClick={p.onEdit}>Edit in studio</button>}{link("How it works")}</div>
+          <div>{!create && <button disabled={pending} onClick={()=>replace(sample)}><BookOpen/>Try a sample</button>}{!hosted && !create && !!p.text.trim() && <button disabled={pending} onClick={p.onEdit}>Edit in studio</button>}{link("How it works")}</div>
           <p>Temporary session · Reloading clears your work. {link("Privacy policy")}</p>
         </div>
       </div>
