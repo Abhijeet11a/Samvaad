@@ -167,7 +167,7 @@ export function Landing(p:Props) {
     <div className="foot" role="contentinfo">
       <div className="columns"><div><Wordmark home={p.home}/><p>Every character deserves a voice.</p></div>
         {Object.entries(columns).map(([title,items])=><div key={title}><h2>{title}</h2>
-          {items.map(name=>name==="Live demo"?<span key={name}>Live demo · Coming soon</span>:
+          {items.map(name=>name==="Live demo"?<a key={name} href="https://x.com/OneAutumnMaple/status/2137064732481962470" target="_blank" rel="noreferrer">{name}<ArrowUpRight/></a>:
             name==="Contact" || name==="GitHub"?<a key={name} href={repo+(name==="Contact"?"/issues":"")} target="_blank" rel="noreferrer">{name}<ArrowUpRight/></a>:link(name))}</div>)}
       </div>
       <p>© 2026 Samvaad · Made in India · Powered by Sarvam AI · <a href="/releases" onClick={e=>{e.preventDefault();p.navigate("/releases")}}>{version}</a></p>
