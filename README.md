@@ -1,8 +1,5 @@
 # Samvaad | Voice studio for spoken stories
 
-> **Hosted safety notice**
-> A browser phishing warning is under investigation. Keep Safe Browsing enabled, leave the warning in place and avoid entering credentials. Use the local walkthrough below for evaluation.
-
 Samvaad is a script-first voice production studio for storytellers, audiobook creators and audio drama teams. It turns written narration and dialogue into an expressive, editable performance while keeping the author's words intact. Creators can cast recurring characters, direct individual lines, compare takes and regenerate one line without rebuilding the story.
 
 A narrator might need a quieter reading, while two characters need distinct voices and a shorter pause between replies. Samvaad keeps those choices attached to individual lines. A director can keep a good performance, change the timing around it and record just the reply that needs another take.
