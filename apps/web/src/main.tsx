@@ -14,7 +14,7 @@ import "@fontsource-variable/manrope/index.css"
 import "@fontsource-variable/newsreader/index.css"
 import "./style.css"
 import { ScriptTools, type Tool } from "./ScriptTools"
-import { toggleTheme } from "./landingMotion"
+import { toggleTheme, usePointerWave } from "./landingMotion"
 import { Landing } from "./Landing"
 import { apiFetch, discardSession, markDirty, publicStudio, authPaused, readAccount } from "./session"
 import { useAccount } from "./Account"
@@ -93,6 +93,7 @@ function Studio() {
   const [focused,focus] = useState("")
   const [saving,setSaving] = useState(false)
   const [loading,setLoading] = useState(false)
+  usePointerWave()
   const [light,setLight] = useState(false)
   const [tool,setTool] = useState<Tool>()
   const [guide,setGuide] = useState(true)
@@ -358,7 +359,7 @@ function Studio() {
     </section></main>
     : !project || path!=="/studio" ? <div hidden={guidePage} style={guidePage?{display:"none"}:{display:"contents"}}><Landing create={create} setCreate={setCreate} home={home} text={text} onText={value=>{setText(value);setError("")}}
       lockedPreview={lockedPreview} account={member.account} accountButton={member.button} feedback={member.feedback}
-      phase={phase} onSubmit={()=>analyze(true)} onEdit={()=>analyze()} busy={busy || saving} error={error} theme={theme} onTheme={()=>setLight(!light)}
+      phase={phase} onSubmit={()=>analyze(true)} onEdit={()=>analyze()} busy={busy || saving} error={error} theme={theme} onTheme={()=>setLight(value=>!value)}
       tools={tools} onDelete={removeSession} onCancel={()=>active.current?.abort()} live={live} refresh={refresh}
       format={format} onFormat={setFormat} navigate={navigate}
       onSample={value=>{if(path!=="/sample") sample.current={before:text,after:value};setText(value);navigate("/sample");void refresh()}}
@@ -370,7 +371,7 @@ function Studio() {
         <div className="actions">
           {member.button}
           <button disabled={locked} onClick={()=>replace("","Untitled script")}><FilePlus2/>New script</button>
-          <button className="theme" aria-label={light ? "Use dark theme" : "Use light theme"} onClick={e=>toggleTheme(e,()=>setLight(!light))}>{light ? <Moon/> : <Sun/>}</button>
+          <button className="theme" aria-label={light ? "Use dark theme" : "Use light theme"} onClick={()=>toggleTheme(()=>setLight(value=>!value))}>{light ? <Moon/> : <Sun/>}</button>
           <button aria-label="Delete session" title="Delete session" onClick={removeSession} disabled={saving}><Trash2/></button>
         </div>
       </header>

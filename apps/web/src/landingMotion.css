@@ -59,3 +59,14 @@ button.press:enabled:active { --depth:0px; translate:0 3px; background:#efa74e; 
 @media (forced-colors:active) {
   button.press:focus-visible { outline-color:Highlight }
 }
+
+#root, .welcome, .foot { isolation:isolate }
+.pointer-wave {
+  position:fixed;
+  inset:0;
+  z-index:-1;
+  pointer-events:none;
+  background:radial-gradient(circle,#ffbf5514 1px,transparent 1.3px) 0 0 / 12px 44px;
+}
+[data-theme="light"] .pointer-wave { background-image:radial-gradient(circle,#a75c0016 1px,transparent 1.3px) }
+::view-transition { pointer-events:none }

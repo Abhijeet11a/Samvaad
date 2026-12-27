@@ -105,7 +105,7 @@ export function Landing(p:Props) {
         <button className="language-toggle" aria-label={(p.languages.length || 11)+" languages"} onClick={()=>setInfo("Languages")}><Languages/><span>{p.languages.length || 11} languages</span></button>
         {p.feedback}
         {p.accountButton}
-        <button className="theme-toggle" aria-label={"Switch to "+(p.theme==="light"?"dark":"light")+" mode"} onClick={e=>toggleTheme(e,p.onTheme)}>{p.theme==="light"?<Moon/>:<Sun/>}</button>
+        <button className="theme-toggle" aria-label={"Switch to "+(p.theme==="light"?"dark":"light")+" mode"} onClick={()=>toggleTheme(p.onTheme)}>{p.theme==="light"?<Moon/>:<Sun/>}</button>
       </div></div>
       <div className="intro" role="main">
         <div className="headline"><h1>Give your script a <em>voice.</em></h1>
