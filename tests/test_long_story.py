@@ -27,7 +27,7 @@ def test_pdf_reflow_and_stage_cue_boundaries():
     assert tools.reflow_document("Plain text\nwithout labels") == "Plain text\nwithout labels"
 
 
-@pytest.mark.parametrize("count", [38, 55])
+@pytest.mark.parametrize("count", [12, 38, 55])
 def test_long_script_pipeline(tmp_path, monkeypatch, count):
     monkeypatch.setattr(policy, "PRIVATE", tmp_path)
     monkeypatch.setenv("SAMVAAD_LIVE_REQUESTS", "100")
@@ -38,6 +38,10 @@ def test_long_script_pipeline(tmp_path, monkeypatch, count):
             "Excitedly Playfully Quietly Confidently Warmly Gently").split()
     raw = "\n".join(f"{'Dev' if i%2 else 'Mira'}: [{cues[i%len(cues)]}] Hello, this is\n"
                     f"the next turn in this story, number {i}." for i in range(count))
+    if count == 12:
+        rows = raw.splitlines()
+        rows[14:16] = ["Riya: [Whispers] Haan, yaad hai. But I never thought it would actually happen."]
+        raw = "\n".join(rows)
     text = tools.reflow_document(raw)
     if count == 38:
         # Spread the extra words over turns to keep each within one TTS segment.
@@ -52,10 +56,13 @@ def test_long_script_pipeline(tmp_path, monkeypatch, count):
     async def local(self, method, url, **kwargs):
         if url == "https://api.sarvam.ai/v2/chat/completions":
             content = json.loads(kwargs["json"]["messages"][1]["content"])
-            assert content["context"] == text
-            fragments = content["fragments"]
+            if count == 12:
+                fragments = content
+            else:
+                assert content["context"] == text
+                fragments = content["fragments"]
             windows.append(len(fragments))
-            labels = [dict(index=b["index"], speaker=None, kind="dialogue", direction="neutral: Reply.")
+            labels = [dict(index=b["index"], speaker=None, kind="dialogue", hindi_phrases=[], direction="neutral: Reply.")
                       for b in fragments]
             return httpx.Response(200, request=httpx.Request(method, url),
                                   json={"choices": [{"message": {"content": json.dumps({"labels": labels})}}]})
@@ -90,7 +97,12 @@ def test_long_script_pipeline(tmp_path, monkeypatch, count):
         assert sum(windows) == count and max(windows) <= 16
         assert "".join(b["text"] for b in plan["blocks"]) == text
         project = client.post("/api/projects", json=dict(plan, title="Example", text=text, automatic=True)).json()
-        assert len(project["characters"]) == 2 and len(project["lines"]) == count
+        assert len(project["characters"]) == (3 if count == 12 else 2) and len(project["lines"]) == count
+        if count == 12:
+            eighth = project["lines"][7]
+            assert eighth["text"].strip() == raw.splitlines()[14]
+            assert eighth["spoken"] == "Haan, yaad hai. But I never thought it would actually happen."
+            assert eighth["emotion"] == "whisper" and eighth["loudness"] < 1
         clips = []
         for i, line in enumerate(project["lines"]):
             assert "[" not in line["spoken"] and "]" not in line["spoken"]

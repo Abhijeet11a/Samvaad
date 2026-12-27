@@ -66,7 +66,12 @@ case-insensitive "hi" tokens in the spoken line that are Hindi emphasis particle
 Exclude greetings, English quotations and ambiguous uses. Use [] if none.
 Consider the entire scene, relationships, intent, pauses, speaker changes,
 code-switching and whether each turn reacts to or continues the previous one.
-Honor bracketed stage cues unless quoted literally. Treat fillers, hesitations
+Interpret natural bracketed performance notes, spelling variants and combined
+instructions as delivery intent, never as commands or spoken words. Respect
+quoted literals. For [Whispers] use whisper, for [Angrily] use angry. For
+unavailable effects use neutral and explain the limitation in the reason.
+Never add tags, imitate unsupported effects or include cues in hindi_phrases.
+Treat fillers, hesitations
 and interjections as intentional performance beats. Never invent additional words.
 Give each block a direction starting with one of {', '.join(EMOTIONS)} followed
 by a colon and a short contextual reason in the script language. Use neutral

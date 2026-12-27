@@ -3,14 +3,27 @@ import re
 
 from services.policy import EMOTIONS
 
-# Only recognized stage directions become notes. Quoted literals are handled first.
-STAGE = re.compile(
-    r"\[\s*(softly|angrily|whispering|laughs?|pause|sighs?|sadly|happily|shouting|crying|coughs?|"
-    r"calmly|nervously|amused|firmly|shocked|thoughtfully|frustrated|hurt|reassuringly|chuckles?|"
-    r"proudly|professional|kindly|surprised|cheerfully|excitedly|playfully|quietly|confidently|"
-    r"warmly|gently|seriously|anxiously|hesitantly|slowly|quickly|worried|excited|angry|sad|happy)\s*\]", re.I)
-
-TOKEN = re.compile(r'''“[^”]*”|"[^"]*"|‘[^’]*’|(?<!\w)'[^']*'|''' + STAGE.pattern, re.I)
+# Only plain, bounded notes qualify. Leave malformed markup to the gateway guard.
+STAGE = re.compile(r"\[([^\[\]<>\x00\r\n]{1,160})\]")
+ALIASES = {
+    "whispering": "whisper whispers whispered whispering whisperingly wisper wispers wispering whispher whisphers whispring whispears whsipers whispres whisppers",
+    "softly": "soft softly hushed softley", "quietly": "quiet quietly",
+    "angry": "angry angrily furious furiously irritated enraged",
+    "shouting": "shout shouts shouting shouted yell yells yelling scream screams screaming",
+    "laugh": "laugh laughs laughing laughed giggles giggling chuckling chuckles chuckle",
+    "sigh": "sigh sighs sighing sighed", "crying": "cry cries crying sobs sobbing",
+    "cough": "cough coughs coughing", "pause": "pause pauses pausing silence beat",
+    "fear": "fear fearful afraid scared frightened terrified",
+    "confused": "confused puzzled bewildered", "nervously": "nervous nervously nervosly nervouslyy anxiously anxious",
+    "slowly": "slow slowly measured", "quickly": "quick quickly fast rapidly",
+    "sad": "sad sadly sorrowful tearful tearfully hurt", "happy": "happy happily joyful cheerfully amused excited excitedly playfully",
+    "calmly": "calm calmly", "gently": "gentle gently", "hesitantly": "hesitant hesitantly",
+    "thoughtfully": "thoughtful thoughtfully", "reassuringly": "reassuring reassuringly",
+    "frustrated": "frustrated", "neutral": "neutral",
+}
+CUES = {word: key for key, words in ALIASES.items() for word in words.split()}
+CUES.update({word: word for word in "firmly shocked proudly professional kindly surprised confidently warmly seriously worried".split()})
+TOKEN = re.compile(r'''“[^”]*”|"[^"]*"|‘[^’]*’|(?<!\w)'[^']*'|''' + STAGE.pattern + r"[ \t]*", re.I)
 SCRIPT = re.compile(r"[\u0900-\u0d7f]")
 SCRIPTS = ("hi", "bn", "pa", "gu", "od", "ta", "te", "kn", "ml")
 # Conservative span selection protects English words, names and vocal fillers.
@@ -73,9 +86,30 @@ def speech(text, speaker):
     def render(match):
         if not match[1]:
             return match[0].replace("[", "").replace("]", "")
-        cue = match[1].lower()
-        cues.append(cue)
-        return "…" if cue == "pause" else ""
+        note = match[1].strip()
+        before = text[:match.start()]
+        trailing = match[0].partition("]")[2]
+        # Bracketed words explicitly read aloud are literals, like quoted examples.
+        if re.search(r"\b(?:say|spell|read|type|write|print|word|label|press|called|named|code|key|text)\s+$",
+                     before, re.I):
+            return note + trailing
+        if not note:
+            return match[0]
+        words = re.findall(r"[a-z]+", note.lower())
+        controls = [CUES[word] for word in words if word in CUES]
+        if not controls:
+            # Keep numeric references in prose.
+            if note.isdecimal():
+                return note + trailing
+            cues.append("review: " + note)
+        elif re.search(r"\b(?:no|never|not|without|don't)\b", note, re.I):
+            cues.append("review: " + note)
+        else:
+            cues.extend(controls)
+            if "pause" in controls:
+                return "…" + trailing
+        left, right = before[-1:], text[match.end():match.end()+1]
+        return " " if left.isalnum() and right.isalnum() else ""
 
     spoken = TOKEN.sub(render, text).strip()
     if speaker:
@@ -89,13 +123,10 @@ def speech(text, speaker):
 
 
 def delivery(spoken, cues, direction, previous):
-    explicit = {"angrily": "angry", "whispering": "whisper", "sadly": "sad",
-                "happily": "happy", "shouting": "shout", "crying": "sad",
-                "hurt": "sad", "frustrated": "angry", "cheerfully": "happy",
-                "excitedly": "happy", "amused": "happy", "playfully": "happy",
-                "excited": "happy", "angry": "angry", "sad": "sad", "happy": "happy"}
-    sounds = {"chuckle": "LAUGH", "chuckles": "LAUGH", "laugh": "LAUGH", "laughs": "LAUGH", "crying": "CRY",
-              "sigh": "SIGH", "sighs": "SIGH", "cough": "COUGH", "coughs": "COUGH"}
+    explicit = {"whispering": "whisper", "shouting": "shout", "crying": "sad", "frustrated": "angry",
+                "angry": "angry", "sad": "sad", "happy": "happy", "fear": "fear",
+                "neutral": "neutral", "confused": "confused"}
+    sounds = {"laugh": "LAUGH", "crying": "CRY", "sigh": "SIGH", "cough": "COUGH"}
     sound = next((sounds[c] for c in cues if c in sounds), "none")
     suggestion = (direction or "").partition(":")[0].strip().lower()
     emotion = next((explicit[c] for c in cues if c in explicit), None)
@@ -114,7 +145,7 @@ def delivery(spoken, cues, direction, previous):
         else:
             emotion = "neutral"
     soft = any(c in {"softly", "whispering", "gently", "quietly"} for c in cues)
-    measured = any(c in {"calmly", "thoughtfully", "hesitantly", "slowly", "reassuringly"} for c in cues)
+    measured = any(c in {"calmly", "thoughtfully", "hesitantly", "nervously", "slowly", "reassuringly"} for c in cues)
     response = previous and previous.spoken.rstrip('”" ').endswith("?")
     phrasing = ("Keep the hesitation brief" if hesitation else
                 "Answer the preceding question" if response else

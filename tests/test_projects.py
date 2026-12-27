@@ -183,3 +183,37 @@ def test_brief_hesitation():
     job = dict(text="Hmmmm... chai", emotion="neutral", sound="none")
     assert list(segments(job)) == ["Hm, chai"]
     assert job["text"] == "Hmmmm... chai"
+
+
+@pytest.mark.parametrize("cue", ["Whispers", "whisper", "WHISPERING", "WhisPers", "wispers", "whispring",
+                                  "in a soft whisper", "whispers very nervously"])
+def test_whisper_variants(client, cue):
+    source = f"Riya: [{cue}] Haan, yaad hai."
+    data = scene(source, automatic=True)
+    data["blocks"][0]["direction"] = "angry: An inconsistent suggestion."
+    line = client.post("/projects", json=data).json()["lines"][0]
+    assert line["text"] == source and line["spoken"] == "Haan, yaad hai."
+    assert line["emotion"] == "whisper" and line["loudness"] < 1 and line["pace"] < 1
+
+
+def test_cue_composition_and_literal_text(client):
+    source = ('[Whispers]\nRiya: [Nervously] Haan, [long pause] yaad hai. [Laughs] Really?\n'
+              'Dev: [Angrily and slowly] Wait[Softly] here.\n'
+              'Riya: [distant station bell] Read [A12] and[thunder] say "[Whispers]".\n'
+              'Dev: [with a trembling voice] Hello.')
+    data = scene(source, automatic=True)
+    data["blocks"][-1]["direction"] = "fear: Unsteady reply."
+    a, b, c, d = client.post("/projects", json=data).json()["lines"]
+    assert a["spoken"] == "Haan, … yaad hai. Really?"
+    assert a["emotion"] == "whisper" and a["sound"] == "LAUGH"
+    assert b["spoken"] == "Wait here." and b["emotion"] == "angry" and b["pace"] < 1
+    assert c["spoken"] == 'Read A12 and say "Whispers".'
+    assert c["emotion"] == "neutral" and c["sound"] == "none" and "station bell" in c["direction"]
+    assert d["emotion"] == "fear" and d["spoken"] == "Hello."
+
+
+@pytest.mark.parametrize("raw", ["[Whispers", "[[Whispers]]", "[<script>]", "<whisper>", "[ ]"])
+def test_malformed_markup_still_reaches_safety_guard(raw):
+    from services.director.performance import speech
+    spoken, _ = speech("Dev: " + raw + " Hello.", "Dev")
+    assert any(character in spoken for character in "<>[]")
