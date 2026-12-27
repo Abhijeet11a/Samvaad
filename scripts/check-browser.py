@@ -77,6 +77,8 @@ def check(page, width):
     page.set_default_timeout(6500)
     errors = []
     page.on("pageerror", errors.append)
+    page.goto(ORIGIN + "/signed-in")
+    expect(page.get_by_text("You’re signed out", exact=True)).to_be_visible()
     page.goto(ORIGIN)
     expect(page.get_by_text("500 free words left")).to_be_visible()
     if width < 600:
@@ -103,6 +105,7 @@ def check(page, width):
     with page.context.expect_page() as opened:
         dialog.get_by_text("Sign in with Google").click()
     opened.value.wait_for_url("**/signed-in")
+    expect(opened.value.get_by_text("Signed in", exact=True)).to_be_visible()
     opened.value.close()
     page.bring_to_front()
     expect(dialog.get_by_text("Sign out", exact=True)).to_be_visible(timeout=10000)

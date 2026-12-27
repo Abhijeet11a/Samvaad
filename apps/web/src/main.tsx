@@ -15,7 +15,7 @@ import "./style.css"
 import { ScriptTools, type Tool } from "./ScriptTools"
 import { toggleTheme } from "./landingMotion"
 import { Landing } from "./Landing"
-import { apiFetch, discardSession, markDirty, publicStudio } from "./session"
+import { apiFetch, discardSession, markDirty, publicStudio, authPaused, readAccount } from "./session"
 import { useAccount } from "./Account"
 
 const lockedPreview = !!import.meta.env.VITE_HOSTED_LOCKED && !publicStudio
@@ -449,10 +449,27 @@ function Studio() {
   </>
 }
 
-const signedIn = publicStudio && location.pathname==="/signed-in"
-createRoot(document.getElementById("root")!).render(signedIn ?
-  <main className="result-page"><section className="result-card">
-    <h1>Signed in</h1>
-    <p>Close this tab and return to your original Samvaad tab to continue with your script.</p>
+function AccountReturn() {
+  const [status,setStatus] = useState(authPaused ? "Google sign-in is paused" : "Checking your account…")
+  useEffect(()=>{
+    if (authPaused) return
+    let active = true
+    function check() {
+      setStatus("Checking your account…")
+      void readAccount().then(account=>{
+        if (active) setStatus(account.signedIn ? "Signed in" : "You’re signed out")
+      }).catch(()=>{ if (active) setStatus("Could not confirm sign-in") })
+    }
+    check()
+    window.addEventListener("focus",check)
+    return ()=>{ active = false; window.removeEventListener("focus",check) }
+  },[])
+  return <main className="result-page"><section className="result-card">
+    <h1 role="status">{status}</h1>
+    <p>If you already have a Samvaad tab open, return to it to continue with your script.</p>
     <a className="home-link" href="/">Open a new studio</a>
-  </section></main> : <Studio/>)
+  </section></main>
+}
+
+createRoot(document.getElementById("root")!).render(
+  publicStudio && location.pathname==="/signed-in" ? <AccountReturn/> : <Studio/>)
