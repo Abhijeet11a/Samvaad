@@ -1,3 +1,4 @@
+import { timed, checkAbort } from "./deadline.ts"
 // One capability per document. Never put it in a URL, storage or the DOM.
 let pending: Promise<string> | undefined
 let token = ""
@@ -19,13 +20,15 @@ export async function accountRequest(path:"account"|"feedback"|"logout", method:
   const headers = new Headers()
   if (method === "POST") headers.set("Idempotency-Key",crypto.randomUUID())
   if (data) headers.set("Content-Type","application/json")
-  const response = await fetch("/api/"+path,{method,headers,credentials,redirect:"error",cache:"no-store",
-    signal:AbortSignal.timeout(12000),body:data && JSON.stringify(data)})
-  const result = await response.json().catch(()=>null)
-  if (!response.ok || !result || (method!=="GET" && result.ok!==true)) {
-    throw Error(typeof result?.detail==="string" ? result.detail : "Could not complete this request. Please try again.")
-  }
-  return result
+  return timed(12000, undefined, async signal=>{
+    const response = await fetch("/api/"+path,{method,headers,credentials,redirect:"error",cache:"no-store",
+      signal,body:data && JSON.stringify(data)})
+    const result = await response.json().catch(()=>null)
+    if (!response.ok || !result || (method!=="GET" && result.ok!==true)) {
+      throw Error(typeof result?.detail==="string" ? result.detail : "Could not complete this request. Please try again.")
+    }
+    return result
+  })
 }
 
 export function readAccount():Promise<Account> {
@@ -44,20 +47,24 @@ export function markDirty(value: boolean) { dirty = value }
 
 async function start() {
   if (publicStudio && !initialized) await readAccount()
-  const response = await fetch("/api/session", {
-    method:"POST", credentials, redirect:"error", cache:"no-store", signal:AbortSignal.timeout(8000),
-    headers:publicStudio ? {"Idempotency-Key":crypto.randomUUID()} : undefined
+  return timed(8000, undefined, async signal=>{
+    const response = await fetch("/api/session", {
+      method:"POST", credentials, redirect:"error", cache:"no-store", signal,
+      headers:publicStudio ? {"Idempotency-Key":crypto.randomUUID()} : undefined
+    })
+    if (!response.ok) throw Error("Could not start a session. Try again shortly.")
+    const data = await response.json()
+    if (typeof data.token !== "string" || !data.token) throw Error("Invalid session response.")
+    token = data.token
+    return token
   })
-  if (!response.ok) throw Error("Could not start a session. Try again shortly.")
-  const data = await response.json()
-  if (typeof data.token !== "string" || !data.token) throw Error("Invalid session response.")
-  token = data.token
-  return token
 }
 
 export async function apiFetch(path:string, options:RequestInit = {}) {
   if (!path.startsWith("/api/") || discarded) throw Error("Session closed. Reload to start again.")
+  checkAbort(options.signal)
   const key = await (pending ??= start().catch(error=>{ pending = undefined; throw error }))
+  checkAbort(options.signal)
   if (discarded) throw Error("Session closed.")
   const headers = new Headers(options.headers)
   headers.set("Authorization", "Bearer " + key)
@@ -77,8 +84,10 @@ export async function apiFetch(path:string, options:RequestInit = {}) {
 
 export async function discardSession() {
   if (pending) {
-    const response = await apiFetch("/api/session", {method:"DELETE",signal:AbortSignal.timeout(12000)})
-    if (!response.ok) throw Error("Deletion failed. Try again.")
+    await timed(12000, undefined, async signal=>{
+      const response = await apiFetch("/api/session", {method:"DELETE",signal})
+      if (!response.ok) throw Error("Deletion failed. Try again.")
+    })
   }
   dirty = false
   discarded = true

@@ -1,3 +1,4 @@
+import { timed } from "./deadline.ts"
 import { Select } from "./Select"
 import { Progress } from "./Progress"
 import { apiFetch } from "./session.ts"
@@ -50,13 +51,15 @@ export function Export({project,clips,disabled,initial,cache}:{cache?:Map<string
       } catch { /* The render response carries the final error. */ }
     },400)
     try {
-      const response = await apiFetch("/api/"+path(id),{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({project,format,clips}),signal:AbortSignal.timeout(330000)})
-      if (!response.ok) {
-        const detail = (await response.json()).detail
-        throw Error(typeof detail==="string" ? detail : "Export up to 500 clips.")
-      }
-      const blob = await response.blob()
+      const blob = await timed(330000, undefined, async signal=>{
+        const response = await apiFetch("/api/"+path(id),{method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({project,format,clips}),signal})
+        if (!response.ok) {
+          const detail = (await response.json()).detail
+          throw Error(typeof detail==="string" ? detail : "Export up to 500 clips.")
+        }
+        return response.blob()
+      })
       if (!blob.size || !blob.type.startsWith("audio/")) throw Error("Export unavailable. Check local services.")
       if (current.current!==id) return
       const file = new File([blob],"Samvaad."+format,{type:blob.type})

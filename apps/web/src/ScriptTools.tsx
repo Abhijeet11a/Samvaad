@@ -1,3 +1,4 @@
+import { timed, checkAbort } from "./deadline.ts"
 import { apiFetch } from "./session.ts"
 import { useEffect, useRef, useState } from "react"
 import { useReveal } from "./motion"
@@ -24,15 +25,17 @@ const percent = (n:number) => Math.round(n*100) + "%"
 
 async function post<T>(path:string,data:object,signal:AbortSignal):Promise<T> {
   const binary = data instanceof Blob
-  const response = await apiFetch("/api/" + path, {
-    method:"POST", signal:AbortSignal.any([signal,AbortSignal.timeout(path==="dictate"?310000:180000)]),
-    headers:{"Content-Type":binary ? data.type.split(";")[0] : "application/json"},
-    body:binary ? data : JSON.stringify(data)
+  return timed(path==="dictate"?310000:180000, signal, async signal=>{
+    const response = await apiFetch("/api/" + path, {
+      method:"POST", signal,
+      headers:{"Content-Type":binary ? data.type.split(";")[0] : "application/json"},
+      body:binary ? data : JSON.stringify(data)
+    })
+    const result = await response.json().catch(()=>null)
+    checkAbort(signal)
+    if (!response.ok || !result) throw Error(typeof result?.detail === "string" ? result.detail : "Studio unavailable. Try again.")
+    return result
   })
-  const result = await response.json().catch(()=>null)
-  signal.throwIfAborted()
-  if (!response.ok || !result) throw Error(typeof result?.detail === "string" ? result.detail : "Studio unavailable. Try again.")
-  return result
 }
 
 function VoiceNote({ready,recording}:{ready:(note?:Blob)=>void,recording:(active:boolean)=>void}) {
@@ -219,7 +222,7 @@ export function ScriptTools({tool,close,refresh,live,languages,project,index,tak
           if (pdf) extract("document",file.slice(0,file.size,"application/pdf"))
           else void run(async signal=>{
             const text = await readScript(file)
-            signal.throwIfAborted()
+            checkAbort(signal)
             setPreview(text)
           })
         }}>{error?"Try again":pdf?"Extract PDF text":"Preview text"}</button>}

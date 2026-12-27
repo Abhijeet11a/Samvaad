@@ -90,6 +90,11 @@ def _rate(db, kind, key, maximum, seconds):
         WHERE identity_limits.expires_at <= now() OR identity_limits.hits < %s
         RETURNING hits""", (_opaque(kind, key), seconds, maximum)).fetchone()
     if not admitted:
+        if kind == "guest":
+            raise HTTPException(429, "This network reached its daily limit for new guest sessions. "
+                                "Use your existing Samvaad browser or try again in 24 hours.")
+        if kind == "traffic":
+            raise HTTPException(429, "This network is busy. Please wait a minute and try again.")
         raise HTTPException(429, "Too many requests. Please try again later.")
 
 

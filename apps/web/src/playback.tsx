@@ -1,3 +1,4 @@
+import { timed } from "./deadline.ts"
 import { generationPhase, playbackOrigin } from "./mix"
 import { Progress } from "./Progress"
 import { apiFetch } from "./session.ts"
@@ -145,9 +146,12 @@ export function useProduction(project:Project|undefined, live:boolean, dirty:boo
     setPlaying({id:take.id,story:false,paused:false,duration:0})
     try {
       await player.resume()
-      const response = await apiFetch("/api/jobs/" + encodeURIComponent(take.id) + "/audio",{signal:AbortSignal.timeout(30000)})
-      if (!response.ok) throw Error()
-      const buffer = await player.decodeAudioData(await response.arrayBuffer())
+      const bytes = await timed(30000, undefined, async signal=>{
+        const response = await apiFetch("/api/jobs/" + encodeURIComponent(take.id) + "/audio",{signal})
+        if (!response.ok) throw Error()
+        return response.arrayBuffer()
+      })
+      const buffer = await player.decodeAudioData(bytes)
       if (audio.current!==player) return
       const source = player.createBufferSource()
       source.buffer = buffer

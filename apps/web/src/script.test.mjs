@@ -147,3 +147,32 @@ test("missing or malformed guest allowance blocks studio initialization",async t
   await assert.rejects(apiFetch("/api/status"))
   assert.deepEqual(calls,["/api/account"])
 })
+
+test("legacy browsers can import PDF, dictate, write and analyze with cancellation and deadlines", async t=>{
+  const {timed} = await import("./deadline.ts")
+  const {apiFetch} = await import("./session.ts?legacy")
+  const {any,timeout} = AbortSignal
+  t.after(()=>Object.assign(AbortSignal,{any,timeout}))
+  AbortSignal.any = AbortSignal.timeout = undefined
+  const calls = []
+  t.mock.method(globalThis,"fetch",async (path,{signal})=>{
+    assert.ok(signal instanceof AbortSignal)
+    calls.push(path)
+    return Response.json(path==="/api/session" ? {token:"mock"} : {text:"hello"})
+  })
+  for (const path of ["document","dictate","write","analyze"]) {
+    const body = path==="document" ? new Blob(["%PDF"],{type:"application/pdf"}) :
+      path==="dictate" ? new Blob(["voice"],{type:"audio/webm"}) : "{}"
+    const result = await timed(500, new AbortController().signal, async signal=>
+      (await apiFetch("/api/"+path,{method:"POST",body,signal})).json())
+    assert.equal(result.text,"hello")
+  }
+  assert.deepEqual(calls,["/api/session","/api/document","/api/dictate","/api/write","/api/analyze"])
+  const parent = new AbortController()
+  const wait = signal=>new Promise((_,reject)=>signal.addEventListener("abort",()=>reject(signal.reason)))
+  const pending = timed(500,parent.signal,wait)
+  parent.abort(new Error("user cancelled"))
+  await assert.rejects(pending,e=>e===parent.signal.reason)
+  await assert.rejects(timed(500,parent.signal,()=>assert.fail()),/user cancelled/)
+  await assert.rejects(timed(5,undefined,wait),{name:"TimeoutError"})
+})

@@ -218,8 +218,34 @@ def test_guest_reset_throttle(browser):
     for _ in range(6):
         browser.cookies.clear()
         assert browser.get("/api/account").status_code == 200
+    guest = browser.cookies[identity.GUEST]
     browser.cookies.clear()
-    assert browser.get("/api/account").status_code == 429
+    blocked = browser.get("/api/account")
+    assert blocked.status_code == 429
+    assert "new guest sessions" in blocked.json()["detail"]
+    browser.cookies.set(identity.GUEST, guest, domain="studio.example", path="/")
+    assert browser.get("/api/account").status_code == 200
+
+
+def test_forwarded_guest_bucket(tmp_path, monkeypatch):
+    from services.hosted import create_app
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<head></head>")
+    app = create_app(tmp_path)
+    app.state.live = True
+    client = TestClient(app, base_url="http://studio.example")
+    seen = []
+
+    def resolve(request, response):
+        seen.append(identity._network(request))
+        raise identity.HTTPException(429, "blocked")
+
+    monkeypatch.setattr(identity, "_resolve", resolve)
+    for i in range(2):
+        response = client.get("/api/account", headers={
+            "X-Forwarded-Proto": "https", "X-Forwarded-For": f"192.0.2.{i}, 198.51.100.5"})
+        assert response.status_code == 429
+    assert seen == ["198.51.100.5/32"] * 2
 
 
 def test_identity_readiness_and_retention(browser, monkeypatch):

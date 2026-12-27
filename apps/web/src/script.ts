@@ -1,3 +1,4 @@
+import { timed } from "./deadline.ts"
 import { apiFetch } from "./session.ts"
 export const limit = 10000
 export type Mode = "local" | "sarvam"
@@ -89,13 +90,15 @@ export class StudioError extends Error {
 }
 
 export async function api<T>(path:string, data?:unknown, signal?:AbortSignal):Promise<T> {
-  const response = await apiFetch("/api/" + path, {
-    signal:signal ? AbortSignal.any([signal,AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
-    ...(data === undefined ? {} : {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)})
+  return timed(15000, signal, async signal=>{
+    const response = await apiFetch("/api/" + path, {
+      signal,
+      ...(data === undefined ? {} : {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)})
+    })
+    const result = await response.json().catch(() => null)
+    if (!response.ok || !result) throw new StudioError(typeof result?.detail === "string" ? result.detail : "Studio unavailable. Try again.",response.status)
+    return result
   })
-  const result = await response.json().catch(() => null)
-  if (!response.ok || !result) throw new StudioError(typeof result?.detail === "string" ? result.detail : "Studio unavailable. Try again.",response.status)
-  return result
 }
 
 // Textarea selection offsets use UTF-16, including surrogate pairs.

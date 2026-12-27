@@ -1,3 +1,4 @@
+import { timed, checkAbort } from "./deadline.ts"
 import { Select } from "./Select"
 import { InfoPage } from "./InfoPage"
 import { Export } from "./mixer"
@@ -157,10 +158,12 @@ function Studio() {
     if (lockedPreview) return
     void member.reload()
     try {
-      const response = await apiFetch("/api/status",{signal:AbortSignal.timeout(6000)})
-      if (!response.ok) throw Error()
-      const data:Status = await response.json()
-      setStatus(data)
+      await timed(6000, undefined, async signal=>{
+        const response = await apiFetch("/api/status",{signal})
+        if (!response.ok) throw Error()
+        const data:Status = await response.json()
+        setStatus(data)
+      })
     } catch { setStatus(undefined) }
   }
 
@@ -219,21 +222,23 @@ function Studio() {
       setNotice("")
       setPhase("Analyzing your script…")
       async function direct(mode:Mode) {
-        const response = await apiFetch("/api/analyze",{
-          method:"POST",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({text,mode}),
-          signal:AbortSignal.any([controller.signal,AbortSignal.timeout(mode==="sarvam" ? 320000 : 15000)])
+        return timed(mode==="sarvam" ? 320000 : 15000, controller.signal, async signal=>{
+          const response = await apiFetch("/api/analyze",{
+            method:"POST",headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({text,mode}),
+            signal
+          })
+          const result = await response.json().catch(()=>null)
+          if (!response.ok || !result) {
+            const message = typeof result?.detail==="string" ? result.detail : "Analysis unavailable. Please retry."
+            if (response.status===409 || (publicStudio && [401,402,403,429,503].includes(response.status))) throw new CapacityError(message)
+            throw Error(message)
+          }
+          return verifyAnalysis(result,text,mode)
         })
-        const result = await response.json().catch(()=>null)
-        if (!response.ok || !result) {
-          const message = typeof result?.detail==="string" ? result.detail : "Analysis unavailable. Please retry."
-          if (response.status===409 || (publicStudio && [401,402,403,429,503].includes(response.status))) throw new CapacityError(message)
-          throw Error(message)
-        }
-        return verifyAnalysis(result,text,mode)
       }
       const verified = generate && live ? await direct("sarvam").catch(reason=>{
-        controller.signal.throwIfAborted()
+        checkAbort(controller.signal)
         if (reason instanceof CapacityError) throw reason
         const why = reason instanceof Error && !(reason instanceof TypeError) ? reason.message : "AI direction unavailable."
         setNotice(why+" Using local script cues.")
@@ -244,9 +249,9 @@ function Studio() {
       const value = await api<Project>("projects",{
         automatic:true,id:previous?.id,revision:previous?.revision,title:title.trim(),text,...verified
       },controller.signal)
-      controller.signal.throwIfAborted()
+      checkAbort(controller.signal)
       if (!previous) await leaveComposer(controller.signal)
-      controller.signal.throwIfAborted()
+      checkAbort(controller.signal)
       present(value,generate ? "/result" : "/studio")
       if (generate) production.prepare("result")
       void list()

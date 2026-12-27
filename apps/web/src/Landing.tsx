@@ -1,3 +1,4 @@
+import { timed } from "./deadline.ts"
 import { Progress } from "./Progress"
 import {useEffect, useRef, useState, type ReactNode} from "react"
 import {ArrowRight, ArrowUpRight, AudioLines, BookOpen, FileText, Languages, Moon, Sparkles, Sun, X} from "lucide-react"
@@ -77,11 +78,13 @@ export function Landing(p:Props) {
     setProblem("")
     const controller = request.current = new AbortController()
     try {
-      const response = await apiFetch("/api/write",{method:"POST",body:JSON.stringify(form),
-        headers:{"Content-Type":"application/json"},signal:AbortSignal.any([controller.signal,AbortSignal.timeout(95000)])})
-      const data = await response.json()
-      if (!response.ok) throw Error(typeof data.detail==="string" ? data.detail : "Check your idea and try again.")
-      if (!controller.signal.aborted) setDraft(data.text)
+      await timed(95000, controller.signal, async signal=>{
+        const response = await apiFetch("/api/write",{method:"POST",body:JSON.stringify(form),
+          headers:{"Content-Type":"application/json"},signal})
+        const data = await response.json()
+        if (!response.ok) throw Error(typeof data.detail==="string" ? data.detail : "Check your idea and try again.")
+        if (!controller.signal.aborted) setDraft(data.text)
+      })
     } catch(e) {
       if (!controller.signal.aborted) setProblem((e as Error).message)
     } finally { setWriting(false); p.refresh() }
