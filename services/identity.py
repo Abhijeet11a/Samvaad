@@ -64,6 +64,15 @@ def _opaque(kind, raw):
     return hmac.digest(os.environ["IDENTITY_SECRET"].encode(), f"{kind}:{raw}".encode(), "sha256").hex()
 
 
+def allowance_mailbox(email):
+    """Mailbox aliases affect spending only. Never use this for authentication or grants."""
+    local, _, domain = email.lower().rpartition("@")
+    if domain in {"gmail.com", "googlemail.com"}:
+        local = local.partition("+")[0].replace(".", "")
+        domain = "gmail.com"
+    return _opaque("email", local + "@" + domain)
+
+
 def _cookie(request, name):
     raw = request.cookies.get(name, "")
     # The stored hash covers the entire token, including the optional grant.
@@ -165,6 +174,16 @@ def _profile(request, signed):
 def account(request: Request, response: Response):
     principal, signed = _resolve(request, response)
     profile = _profile(request, signed)
+    if getattr(request.app.state, "email_sender", None) is not None:
+        profile["emailAuth"] = True
+    if signed:
+        with quota.connect() as db:
+            if db.execute("SELECT to_regclass('email_credentials')").fetchone()[0]:
+                row = db.execute("""SELECT email FROM email_credentials
+                                    WHERE principal=%s AND verified""", (principal,)).fetchone()
+                profile["provider"] = "email" if row else "google"
+                if row:
+                    profile["email"] = row[0]
     if signed is quota.UNLIMITED:
         return {**profile, "signedIn": True, "unlimited": True, "remaining": 0, "limit": 0,
                 "accountLimit": quota.account_limit()}
@@ -240,23 +259,31 @@ def _claim(browser, digest):
             RETURNING browser""", (browser, digest)).fetchone()
 
 
-def _finish(browser, digest, principal, raw):
+def _finish(browser, digest, principal, raw, email):
     with quota.connect() as db:
         if not db.execute("""
                 DELETE FROM google_challenges WHERE browser = %s AND state_hash = %s
                 AND claimed AND expires_at > now() RETURNING browser""", (browser, digest)).fetchone():
             return False
-        if not db.execute("""
-                UPDATE guest_sessions SET expires_at = now() + interval '30 days'
-                WHERE browser = %s AND expires_at > now() RETURNING browser""", (browser,)).fetchone():
+        if not issue(db, browser, principal, raw):
             return False
-        db.execute("""
-            INSERT INTO account_sessions (token_hash, browser, principal, expires_at)
-            VALUES (%s, %s, %s, now() + interval '24 hours')
-            ON CONFLICT (browser) DO UPDATE SET token_hash = excluded.token_hash,
-                principal = excluded.principal, expires_at = excluded.expires_at""",
-                   (_digest(raw), browser, principal))
+        if email:
+            quota.share_allowance(db, principal, allowance_mailbox(email))
         return True
+
+
+def issue(db, browser, principal, raw):
+    if not db.execute("""
+            UPDATE guest_sessions SET expires_at = now() + interval '30 days'
+            WHERE browser = %s AND expires_at > now() RETURNING browser""", (browser,)).fetchone():
+        return False
+    db.execute("""
+        INSERT INTO account_sessions (token_hash, browser, principal, expires_at)
+        VALUES (%s, %s, %s, now() + interval '24 hours')
+        ON CONFLICT (browser) DO UPDATE SET token_hash = excluded.token_hash,
+            principal = excluded.principal, expires_at = excluded.expires_at""",
+               (_digest(raw), browser, principal))
+    return True
 
 
 @router.get("/auth/callback")
@@ -277,7 +304,7 @@ async def callback(request: Request):
     except (httpx.HTTPError, jwt.PyJWTError, KeyError, TypeError, ValueError, OSError):
         return bad
     raw = secrets.token_urlsafe(32) + (".u" if exempt else "")
-    if not await asyncio.to_thread(_finish, browser, digest, principal, raw):
+    if not await asyncio.to_thread(_finish, browser, digest, principal, raw, email):
         return bad
     response = RedirectResponse("/signed-in", 303, headers={"Referrer-Policy": "no-referrer"})
     if email:
@@ -285,9 +312,19 @@ async def callback(request: Request):
         response.set_cookie(PROFILE, sealed, max_age=SESSION_TTL, **COOKIE)
     else:
         response.delete_cookie(PROFILE, **COOKIE)
+    set_session(request, response, raw)
+    return response
+
+
+def set_session(request, response, raw):
     response.set_cookie(SIGNED, raw, max_age=SESSION_TTL, **COOKIE)
     response.set_cookie(GUEST, request.cookies[GUEST], max_age=GUEST_TTL, **COOKIE)
-    return response
+
+
+def revoke_all(request, db, principal):
+    rows = db.execute("DELETE FROM account_sessions WHERE principal=%s RETURNING browser",
+                      (principal,)).fetchall()
+    request.state.revoked_browsers = {row[0] for row in rows}
 
 
 @router.post("/logout")
@@ -299,7 +336,14 @@ def logout(request: Request, response: Response):
         if request.method == "DELETE":
             if not signed:
                 raise HTTPException(401, "Sign in to delete your account.")
-            db.execute("DELETE FROM account_sessions WHERE principal = %s", (principal,))
+            if db.execute("SELECT to_regclass('email_credentials')").fetchone()[0]:
+                db.execute("DELETE FROM email_credentials WHERE principal=%s", (principal,))
+            # Reset or logout may have revoked the authorizing session since _resolve.
+            if not db.execute("""SELECT 1 FROM account_sessions WHERE principal=%s AND
+                    token_hash=%s AND browser=%s AND expires_at>now() FOR UPDATE""",
+                    (principal, _cookie(request, SIGNED), request.state.browser_id)).fetchone():
+                raise HTTPException(401, "Sign in to delete your account.")
+            revoke_all(request, db, principal)
             db.execute("DELETE FROM feedback WHERE principal = %s", (principal,))
         else:
             db.execute("DELETE FROM account_sessions WHERE token_hash = %s AND browser = %s",

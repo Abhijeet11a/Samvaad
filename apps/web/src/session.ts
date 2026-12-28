@@ -12,7 +12,7 @@ export const publicStudio = typeof document !== "undefined" &&
   document.querySelector<HTMLMetaElement>('meta[name="samvaad-mode"]')?.content === "public"
 export const authPaused = typeof document !== "undefined" && !!document.querySelector('meta[name="auth-paused"]')
 const credentials = publicStudio ? "same-origin" : "omit"
-export type Account = {signedIn:boolean, email?:string, emailAuth?:boolean, unlimited?:boolean, remaining:number, limit:number, accountLimit:number}
+export type Account = {signedIn:boolean, email?:string, provider?:"email"|"google", emailAuth?:boolean, unlimited?:boolean, remaining:number, limit:number, accountLimit:number}
 let checking:Promise<Account>|undefined
 let initialized = false
 
@@ -32,7 +32,9 @@ export async function accountRequest(path:"account"|"feedback"|"logout"|"auth/re
   })
 }
 
-export function readAccount():Promise<Account> {
+export function readAccount(fresh=false):Promise<Account> {
+  // A request already in flight may still reflect the guest cookie from before login.
+  if (fresh && checking) return checking.then(()=>readAccount(),()=>readAccount())
   return checking ??= accountRequest("account","GET").then(data=>{
     if ((data.email !== undefined && (data.signedIn !== true || typeof data.email !== "string" || data.email.length>254)) ||
         (data.unlimited !== undefined && (data.unlimited !== true || data.signedIn !== true)) ||

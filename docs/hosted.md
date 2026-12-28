@@ -35,7 +35,7 @@ Use this login's connection URI for `DATABASE_URL`. The app verifies the server 
 
 In Google Cloud, open Google Auth Platform. Set Branding and Audience, add your own test users while testing and configure only OpenID and email. Under Clients create a **Web application**. Set the exact final HTTPS origin, for example `https://studio.example`, and register the exact redirect URI `https://studio.example/api/auth/callback`. No trailing slash. Use the same origin for the browser and server. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` as runtime secrets. Follow Google's review requirements before allowing other users.
 
-The server validates Google's signed ID token, issuer, audience, expiry, nonce, subject and verified email. Sign-in uses single-use state and S256 PKCE. There are no passwords or stored Google tokens. The database stores an HMAC of Google's stable subject, hashed session tokens and pseudonymous usage records. A 24-hour account cookie rotates on login. Logout revokes it. The 30-day guest cookie survives logout. Both are Secure, HttpOnly and SameSite=Lax. A separate in-memory token binds each temporary studio to that browser. Keep the original tab open while signing in.
+The server validates Google's signed ID token, issuer, audience, expiry, nonce, subject and verified email. Sign-in uses single-use state and S256 PKCE. Samvaad never receives Google passwords or retains Google tokens. The database stores an HMAC of Google's stable subject, hashed session tokens and pseudonymous usage records. A 24-hour account cookie rotates on login. Logout revokes it. The 30-day guest cookie survives logout. Both are Secure, HttpOnly and SameSite=Lax. A separate in-memory token binds each temporary studio to that browser. Keep the original tab open while signing in.
 
 ## 3. Configure Render manually
 
@@ -62,3 +62,24 @@ Hosted resource limits are six temporary studios, two per browser, 24 MiB of rec
 ## Offline verification
 
 Use a disposable PostgreSQL database for `TEST_DATABASE_URL` and run `python -m pytest`. Tests create and drop isolated schemas. CI checks both preview and active containers with synthetic credentials, an isolated TLS database and no live Google or Sarvam calls. See [Google OIDC](https://developers.google.com/identity/openid-connect/openid-connect), [Neon security](https://neon.com/docs/security/security-overview), [Render HTTPS](https://render.com/docs/web-services) and [Sarvam credit exhaustion](https://docs.sarvam.ai/api/getting-started/pricing).
+
+## Optional email sign-in rollout
+
+Keep EMAIL_AUTH unset during preparation. Review policy copy, backups and schema permissions before release. As owner, begin a transaction, set the search path to studio, pg_catalog, run [003_email.sql](../migrations/003_email.sql) once, then apply the following grants in that same transaction.
+
+~~~sql
+GRANT SELECT, INSERT, UPDATE, DELETE ON email_credentials TO samvaad_app;
+GRANT SELECT, INSERT, UPDATE ON word_pools TO samvaad_app;
+GRANT EXECUTE ON FUNCTION purge_email_data() TO samvaad_app;
+COMMIT;
+~~~
+
+Run purge_email_data() alongside purge_identity_data(). A failed migration can be rolled back before commit. To pause new email operations after rollout, unset EMAIL_AUTH and restart the current build. Keep the tables and quota-aware code in place. Older binaries ignore pooled spending. Existing sessions expire independently.
+
+Start the new server with email off. Check Google sign-in, existing word and dub balances, and audio startup before any activation. Verified email registrations receive the standard allowance without a Google prerequisite. Legacy Google subjects cannot be identified by mailbox until a matching Google login. Until then a previously used Google account can receive up to one additional standard lifetime word allowance and monthly dubbing allowance through email. This risk is accepted. A matching login can occur before or after email registration. It combines historical usage for both methods without transferring sessions, exemptions, projects, credentials or feedback. Gmail dot and plus aliases share usage only. The free monthly dub quota remains independent of lifetime words. Existing individual ledger keys remain in place for refunds and replay protection.
+
+Use a verified **Samvaad** sender at an address you control. For a domain you own, authenticate the sending domain in [Brevo](https://app.brevo.com/) and confirm transactional sending is active. Disable message preview retention where available and restrict log access. Action links contain a random fragment bound to the requesting browser. A separate email code supports other browsers. Explicit submission consumes both. Brevo processes the message contents.
+
+Set BREVO_SENDER_EMAIL to the verified From address and BREVO_API_KEY to a dedicated API key in the web service's private runtime environment. Keep PUBLIC_ORIGIN equal to the existing canonical HTTPS origin, without a path or trailing slash. Never use a Vite variable. For local configuration use a private ignored .env loaded explicitly into the server process only. Hosted startup does not load it. Only after release approval set EMAIL_AUTH=enabled. Before activation, obtain separate approval for a recipient and use a private server-side test with synthetic, non-redeemable codes for both templates. Check inbox and spam, sender rewriting, contents and provider delivery status. Never expose the key or codes in logs. HTTP 201 plus a message ID means accepted, not delivered.
+
+If sending fails, check sender approval, API permissions, quota and transactional status. Delivery runs after the generic response. No automated retries. A fresh request replaces the previous code. The shared application limit is 200 registration and recovery requests per 24-hour window, including ineligible addresses. Monitor capacity without recording addresses or codes.

@@ -176,3 +176,32 @@ test("legacy browsers can import PDF, dictate, write and analyze with cancellati
   await assert.rejects(timed(500,parent.signal,()=>assert.fail()),/user cancelled/)
   await assert.rejects(timed(5,undefined,wait),{name:"TimeoutError"})
 })
+
+test("email login confirmation cannot reuse a guest request started before sign-in", async t=>{
+  globalThis.document = {querySelector:()=>({content:"public"})}
+  t.after(()=>{delete globalThis.document})
+  const {readAccount,accountRequest} = await import("./session.ts?email")
+  let signed = false
+  const first = Promise.withResolvers()
+  t.mock.method(globalThis,"fetch",async (path,options)=>{
+    if (path==="/api/auth/login") {
+      assert.equal(options.method,"POST")
+      assert.equal(options.credentials,"same-origin")
+      assert.equal(options.redirect,"error")
+      assert.equal(options.cache,"no-store")
+      assert.equal(options.headers.get("Content-Type"),"application/json")
+      signed = true
+      return Response.json({ok:true})
+    }
+    assert.equal(path,"/api/account")
+    if (!signed) return first.promise
+    return Response.json({signedIn:true,emailAuth:true,provider:"email",email:"reader@example.invalid",
+      remaining:3000,limit:3000,accountLimit:3000})
+  })
+  const guest = readAccount()
+  await accountRequest("auth/login","POST",{email:"reader@example.invalid",password:"fixture only for this test"})
+  const confirmed = readAccount(true)
+  first.resolve(Response.json({signedIn:false,remaining:500,limit:500,accountLimit:3000}))
+  assert.equal((await guest).signedIn,false)
+  assert.equal((await confirmed).signedIn,true)
+})

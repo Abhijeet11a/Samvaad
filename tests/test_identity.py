@@ -22,6 +22,7 @@ CLIENT = "test.apps.googleusercontent.com"
 
 @pytest.fixture(autouse=True)
 def config(monkeypatch):
+    monkeypatch.delenv("EMAIL_AUTH", raising=False)
     for key, value in dict(PUBLIC_ORIGIN=ORIGIN, GOOGLE_CLIENT_ID=CLIENT,
                            GOOGLE_CLIENT_SECRET="stub", IDENTITY_SECRET="t" * 42).items():
         monkeypatch.setenv(key, value)
@@ -516,3 +517,300 @@ def test_hosted_dub_session_proof_and_downloads(browser, monkeypatch):
     browser.headers["authorization"] = token
     assert browser.delete("/api/session").status_code == 200
     assert not dubs.jobs
+
+
+class Mailbox:
+    def __init__(self):
+        self.messages = []
+
+    def send(self, address, purpose, link, code):
+        assert link.startswith(ORIGIN + "/" + purpose + "#")
+        self.link = link
+        self.messages.append((address, purpose, code))
+
+
+@pytest.fixture
+def mail(browser):
+    with quota.connect() as db:
+        db.execute((Path(__file__).parents[1] / "migrations/003_email.sql").read_text())
+    browser.app.state.email_sender = Mailbox()
+    assert browser.get("/api/account").json()["emailAuth"]
+    return browser.app.state.email_sender
+
+
+EMAIL = "Reader@Example.com"
+PASSWORD = "a long test phrase 123"
+CREDENTIALS = {"email": EMAIL, "password": PASSWORD}
+
+
+def submit(browser, action, **data):
+    return browser.post("/api/auth/" + action, json=data)
+
+
+def test_email_closed(browser):
+    assert "emailAuth" not in browser.get("/api/account").json()
+    for action in ("login", "register", "forgot", "verify", "reset"):
+        assert submit(browser, action).status_code == 503
+
+
+def test_email_lifecycle(browser, mail, monkeypatch):
+    from services import email_auth
+    monkeypatch.setenv("UNLIMITED_EMAIL", EMAIL.lower())
+    monkeypatch.setenv("PAUSE_GOOGLE_AUTH", "1")
+    assert browser.post("/api/auth/register", headers={"Origin": "https://other.example"},
+                        json=CREDENTIALS).status_code == 403
+    assert browser.post("/api/auth/register", content="x"*16001).status_code == 413
+    for bad in ("x"*14, "x"*129, "x"*15+"\x00", " "*16):
+        r = submit(browser, "register", email=EMAIL, password=bad)
+        assert r.status_code == 422 and bad not in r.text
+    assert not mail.messages
+    assert submit(browser, "register", **CREDENTIALS, name="Reader").json() == {"ok": True}
+    address, purpose, token = mail.messages.pop()
+    assert (address, purpose) == (EMAIL.lower(), "verify-email")
+    with quota.connect() as db:
+        row = db.execute("SELECT principal,password_hash,token_hash FROM email_credentials").fetchone()
+        assert row[0] != identity._opaque("google", EMAIL.lower())
+        assert row[1].startswith("$argon2id$v=19$m=19456,t=2,p=1$")
+        assert email_auth.hasher.verify(row[1], PASSWORD)
+        assert PASSWORD not in str(row) and token not in str(row) and row[2] == identity._digest(token)
+    unknown = submit(browser, "login", email="unknown@example.com", password=PASSWORD)
+    assert unknown.status_code == 401
+    assert submit(browser, "login", **CREDENTIALS).json() == unknown.json()
+    assert submit(browser, "verify", token=token, password=PASSWORD+"!").status_code == 400
+    assert submit(browser, "verify", token=token, password=PASSWORD).is_success
+    assert submit(browser, "verify", token=token, password=PASSWORD).status_code == 400
+    assert submit(browser, "register", email=EMAIL.lower(), password=PASSWORD+"!").json() == {"ok": True}
+    assert not mail.messages
+    assert submit(browser, "login", email=EMAIL, password=PASSWORD+"!").json() == unknown.json()
+    assert submit(browser, "login", **CREDENTIALS).is_success
+    old = browser.cookies[identity.SIGNED]
+    assert not old.endswith(".u") and browser.get("/api/account").json()["limit"] == 3000
+    assert browser.post("/api/logout").is_success
+    assert submit(browser, "login", **CREDENTIALS).is_success
+    assert old != browser.cookies[identity.SIGNED]
+    saved = browser.cookies[identity.SIGNED]
+    browser.cookies.clear()
+    browser.get("/api/account")
+    assert submit(browser, "forgot", email="unknown@example.com").json() == {"ok": True}
+    assert not mail.messages
+    assert submit(browser, "forgot", email=EMAIL).json() == {"ok": True}
+    reset = mail.messages.pop()[2]
+    assert submit(browser, "verify", token=reset, password=PASSWORD).status_code == 400
+    assert submit(browser, "reset", token=reset, password=PASSWORD+"!").is_success
+    assert submit(browser, "reset", token=reset, password=PASSWORD).status_code == 400
+    with quota.connect() as db:
+        assert not db.execute("SELECT * FROM account_sessions WHERE token_hash=%s",
+                              (identity._digest(saved),)).fetchone()
+    assert submit(browser, "login", **CREDENTIALS).status_code == 401
+    assert submit(browser, "login", email=EMAIL, password=PASSWORD+"!").is_success
+    assert browser.delete("/api/account").is_success
+    with quota.connect() as db:
+        assert not db.execute("SELECT * FROM email_credentials").fetchall()
+    assert not browser.get("/api/account").json()["signedIn"]
+
+
+def test_email_delivery_retry_and_global_limit(browser, mail, monkeypatch, caplog):
+    def unavailable(address, purpose, link, code):
+        raise RuntimeError("sensitive payload " + address + link)
+
+    with monkeypatch.context() as offline:
+        offline.setattr(mail, "send", unavailable)
+        assert submit(browser, "register", **CREDENTIALS).json() == {"ok": True}
+    assert "sensitive payload" not in caplog.text and EMAIL.lower() not in caplog.text
+    assert not browser.get("/api/account").json()["signedIn"]
+    assert submit(browser, "login", **CREDENTIALS).status_code == 401
+    assert submit(browser, "register", **CREDENTIALS).is_success
+    assert len(mail.messages) == 1
+    with quota.connect() as db:
+        db.execute("UPDATE identity_limits SET hits=200 WHERE bucket=%s",
+                   (identity._opaque("email-global", "all"),))
+    assert submit(browser, "register", **CREDENTIALS).status_code == 429
+    assert len(mail.messages) == 1
+    assert submit(browser, "verify", token=mail.messages.pop()[2], password=PASSWORD).is_success
+
+
+def test_email_expiry_and_throttle(browser, mail):
+    for i in range(3):
+        assert submit(browser, "register", **CREDENTIALS).is_success
+    assert submit(browser, "register", **CREDENTIALS).status_code == 429
+    assert len(mail.messages) == 3
+    assert submit(browser, "verify", token=mail.messages[0][2], password=PASSWORD).status_code == 400
+    with quota.connect() as db:
+        db.execute("UPDATE email_credentials SET deadline=now()-interval '1 second'")
+    assert submit(browser, "verify", token=mail.messages[-1][2], password=PASSWORD).status_code == 400
+    with quota.connect() as db:
+        db.execute("SELECT purge_email_data()")
+        assert not db.execute("SELECT * FROM email_credentials").fetchall()
+
+
+def test_email_race_and_reset_expiry(browser, mail):
+    from concurrent.futures import ThreadPoolExecutor
+    assert submit(browser, "register", **CREDENTIALS).is_success
+    token = mail.messages.pop()[2]
+    with ThreadPoolExecutor(2) as pool:
+        def verify(_):
+            return submit(browser, "verify", token=token, password=PASSWORD).status_code
+        assert sorted(pool.map(verify, range(2))) == [200, 400]
+    assert submit(browser, "forgot", email=EMAIL).is_success
+    with quota.connect() as db:
+        db.execute("UPDATE email_credentials SET deadline=now()-interval '1 second'")
+    assert submit(browser, "reset", token=mail.messages.pop()[2], password=PASSWORD+"!").status_code == 400
+    assert submit(browser, "login", **CREDENTIALS).is_success
+
+
+def test_email_bounded_work_and_reserved_domain(browser, mail, monkeypatch):
+    from services import email_auth
+    monkeypatch.setenv("UNLIMITED_DOMAIN", "sarvam.ai")
+    data = dict(email="fixture@sarvam.ai", password="🔐"*128)
+    with email_auth.slot:
+        assert submit(browser, "register", **data).status_code == 503
+    assert not mail.messages
+    assert submit(browser, "register", **data).is_success
+    assert submit(browser, "verify", token=mail.messages.pop()[2], password=data["password"]).is_success
+    assert submit(browser, "login", **data).is_success
+    assert browser.get("/api/account").json()["limit"] == 3000
+    assert not browser.cookies[identity.SIGNED].endswith(".u")
+
+
+def test_network_mail_limit(browser, mail):
+    for i in range(12):
+        assert submit(browser, "forgot", email=f"reader{i}@example.com").is_success
+    assert submit(browser, "forgot", email="another@example.com").status_code == 429
+    assert not mail.messages
+
+
+def test_shared_allowance_independent_identities(browser, mail, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    google = "a" * 64
+    manual = identity._opaque("email", EMAIL.lower())
+
+    async def exchange(*_):
+        return google, False, EMAIL
+
+    monkeypatch.setattr(identity, "exchange", exchange)
+    quota.charge(google, True, "history", "words " * 2998)
+    assert submit(browser, "register", **CREDENTIALS).is_success
+    assert submit(browser, "verify", token=mail.messages.pop()[2], password=PASSWORD).is_success
+    start = browser.get("/api/auth/google")
+    state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
+    assert browser.get("/api/auth/callback", params={"state": state, "code": "test"}).headers["location"] == "/signed-in"
+    assert browser.get("/api/account").json()["provider"] == "google"
+    assert browser.post("/api/feedback", json={"category": "idea", "message": "keep me"}).is_success
+    assert browser.post("/api/logout").is_success
+    assert submit(browser, "login", **CREDENTIALS).is_success
+    info = browser.get("/api/account").json()
+    assert info["email"] == EMAIL.lower() and info["provider"] == "email" and info["remaining"] == 2
+
+    def spend(principal):
+        try:
+            quota.charge(principal, True, "same-id", "two words")
+            return 200
+        except identity.HTTPException as exc:
+            return exc.status_code
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(spend, [google, manual])) == [200, 402]
+    assert browser.delete("/api/account").is_success
+    with quota.connect() as db:
+        assert db.execute("SELECT principal FROM feedback").fetchall() == [(google,)]
+    assert quota.status(google, True) == quota.status(manual, True) == (0, 3000)
+
+
+def test_migration_rollback_and_retry(browser):
+    migration = (Path(__file__).parents[1] / "migrations/003_email.sql").read_text()
+    browser.get("/api/account")
+    with quota.connect() as db:
+        db.execute(migration)
+        db.rollback()
+    assert browser.get("/api/account").json()["remaining"] == 500
+    with quota.connect() as db:
+        db.execute(migration)
+    assert browser.get("/api/account").json()["remaining"] == 500
+    assert browser.get("/api/auth/google").status_code == 303
+
+
+def test_gmail_aliases_share_only_usage(browser, mail):
+    canonical = "exampleperson@gmail.com"
+    alias = "ex.ample.person+studio@googlemail.com"
+    assert identity.allowance_mailbox(canonical) == identity.allowance_mailbox(alias)
+    assert identity.allowance_mailbox("x.y+tag@example.com") != identity.allowance_mailbox("xy@example.com")
+    quota.charge(identity._opaque("email", canonical), True, "previous", "two words")
+    data = dict(email=alias, password=PASSWORD)
+    assert submit(browser, "register", **data).is_success
+    recipient, _, code = mail.messages.pop()
+    assert recipient == alias
+    assert submit(browser, "verify", token=code, password=PASSWORD).is_success
+    assert submit(browser, "login", email=canonical, password=PASSWORD).status_code == 401
+    assert submit(browser, "login", **data).is_success
+    info = browser.get("/api/account").json()
+    assert info["email"] == alias and info["remaining"] == 2998 and info["limit"] == 3000
+
+
+def test_legacy_usage_reconciles_after_independent_email_spending(browser, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    google = "b" * 64
+    manual = identity._opaque("email", EMAIL.lower())
+    browser.get("/api/account")
+    quota.charge(google, True, "before", "old " * 2900)
+    for _ in range(3):
+        quota.dub_allowance(google, True, uuid4())
+    with quota.connect() as db:
+        db.execute((Path(__file__).parents[1] / "migrations/003_email.sql").read_text())
+    mailbox = browser.app.state.email_sender = Mailbox()
+    assert browser.get("/api/account").json()["emailAuth"]
+    assert submit(browser, "register", **CREDENTIALS).is_success
+    assert submit(browser, "verify", token=mailbox.messages.pop()[2], password=PASSWORD).is_success
+    assert submit(browser, "login", **CREDENTIALS).is_success
+    info = browser.get("/api/account").json()
+    assert info["remaining"] == info["limit"] == 3000
+    quota.charge(manual, True, "before-match", "new " * 75)
+    assert quota.dub_allowance(manual, True, uuid4()) == (4, 5)
+    with quota.connect() as db:
+        assert db.execute("SELECT attempts FROM provider_budget").fetchone() == (8,)
+    assert browser.post("/api/logout").is_success
+    for subject, address, expected in [("c" * 64, "other@example.com", 2925), (google, EMAIL, 25)]:
+        async def exchange(*_):
+            return subject, False, address
+        monkeypatch.setattr(identity, "exchange", exchange)
+        start = browser.get("/api/auth/google")
+        state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
+        assert browser.get("/api/auth/callback", params={"state": state, "code": "test"}).headers["location"] == "/signed-in"
+        assert browser.post("/api/logout").is_success
+        assert quota.status(manual, True) == (expected, 3000)
+    assert submit(browser, "login", **CREDENTIALS).is_success
+    assert browser.get("/api/account").json()["remaining"] == 25
+    assert quota.dub_allowance(manual, True) == (1, 5)
+
+    def reserve(key):
+        try:
+            quota.dub_allowance(key, True, uuid4())
+            return 200
+        except identity.HTTPException as exc:
+            return exc.status_code
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(reserve, [google, manual])) == [200, 402]
+    assert quota.dub_allowance(google, True) == quota.dub_allowance(manual, True) == (0, 5)
+    assert quota.status(manual, True) == quota.status(google, True) == (25, 3000)
+    with quota.connect() as db:
+        assert db.execute("SELECT attempts FROM provider_budget").fetchone() == (10,)
+
+
+def test_email_links_bound_single_use_and_prefetch_safe(browser, mail):
+    for action, page, redeem in [("register", "verify-email", "verify"), ("forgot", "reset-password", "reset")]:
+        body = CREDENTIALS if action == "register" else {"email": EMAIL}
+        assert submit(browser, action, **body).is_success
+        nonce = urlsplit(mail.link).fragment
+        code = mail.messages.pop()[2]
+        assert code != nonce and code not in mail.link
+        assert browser.get("/" + page).status_code == 200
+        guest = browser.cookies[identity.GUEST]
+        browser.cookies.clear()
+        browser.get("/api/account")
+        assert submit(browser, redeem, token=nonce, password=PASSWORD).status_code == 400
+        browser.cookies.clear()
+        browser.cookies.set(identity.GUEST, guest)
+        assert submit(browser, redeem, token=nonce, password=PASSWORD).is_success
+        for replay in (nonce, code):
+            assert submit(browser, redeem, token=replay, password=PASSWORD).status_code == 400

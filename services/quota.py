@@ -109,7 +109,39 @@ def exhausted() -> None:
         raise HTTPException(503, UNAVAILABLE) from None
 
 
-def _locked_usage(db, principal):
+def share_allowance(db, principal, mailbox):
+    """Combine historical usage for verified addresses, never account data."""
+    if principal == mailbox or not db.execute("SELECT to_regclass('word_pools')").fetchone()[0]:
+        return  # Pre-migration, Google-only installation.
+    # Rare membership changes serialize against reads, including a first
+    # association while either principal is making its first charge.
+    db.execute("LOCK TABLE word_pools IN EXCLUSIVE MODE")
+    db.execute("""INSERT INTO word_pools (principal, pool) VALUES (%s,%s),(%s,%s)
+                  ON CONFLICT DO NOTHING""", (principal, principal, mailbox, mailbox))
+    # If a Google account changes address it must not regain a fresh allowance.
+    db.execute("""UPDATE word_pools SET pool = (SELECT pool FROM word_pools WHERE principal=%s)
+                  WHERE pool = (SELECT pool FROM word_pools WHERE principal=%s)
+                  AND pool <> (SELECT pool FROM word_pools WHERE principal=%s)""",
+               (principal, mailbox, principal))
+
+
+def _members(db, principal, signed_in):
+    if signed_in and db.execute("SELECT to_regclass('word_pools')").fetchone()[0]:
+        db.execute("LOCK TABLE word_pools IN SHARE MODE")
+        members = db.execute("""SELECT principal FROM word_pools
+                                WHERE pool = (SELECT pool FROM word_pools WHERE principal=%s)
+                                ORDER BY principal FOR UPDATE""", (principal,)).fetchall()
+        if members:
+            return [key for key, in members]
+    return [principal]
+
+
+def _locked_usage(db, principal, signed_in):
+    members = _members(db, principal, signed_in)
+    return sum(_individual_usage(db, member) for member in members)
+
+
+def _individual_usage(db, principal):
     row = db.execute("SELECT used FROM word_usage WHERE principal = %s FOR UPDATE", (principal,)).fetchone()
     if not row:
         return 0
@@ -131,7 +163,7 @@ def status(principal: str, signed_in: bool) -> tuple[int, int]:
     try:
         limit = _limit("ACCOUNT_WORDS" if signed_in else "GUEST_WORDS")
         with connect() as db:
-            used = _locked_usage(db, principal)
+            used = _locked_usage(db, principal, signed_in)
         return max(0, limit - used), limit
     except (psycopg.Error, KeyError, ValueError):
         raise HTTPException(503, UNAVAILABLE) from None
@@ -163,7 +195,7 @@ def _debit(principal, signed_in, request_id, amount, partial):
             db.execute("INSERT INTO word_usage (principal) VALUES (%s) ON CONFLICT DO NOTHING",
                        (principal,))
             # Lock this principal before checking replay or remaining words.
-            used = _locked_usage(db, principal)
+            used = _locked_usage(db, principal, signed_in)
             if db.execute("SELECT 1 FROM word_requests WHERE principal = %s AND request_hash = %s",
                           (principal, key)).fetchone():
                 raise HTTPException(409, REPLAY)
@@ -233,11 +265,15 @@ def dub_allowance(principal: str, signed_in: Access, operation=None, *, month=No
         with connect() as db:
             month = month or dub_month()
             bucket = hashlib.sha256(f"dubs:{month}:{principal}".encode()).hexdigest()
+            members = _members(db, principal, signed_in)
+            buckets = [hashlib.sha256(f"dubs:{month}:{key}".encode()).hexdigest() for key in members]
+            if operation is not None:
+                db.execute("INSERT INTO word_usage (principal) VALUES (%s) ON CONFLICT DO NOTHING", (bucket,))
+            rows = db.execute("""SELECT used FROM word_usage WHERE principal = ANY(%s)
+                                 ORDER BY principal FOR UPDATE""", (buckets,)).fetchall()
+            used = sum(row[0] for row in rows)
             if operation is None:
-                row = db.execute("SELECT used FROM word_usage WHERE principal = %s", (bucket,)).fetchone()
-                return max(0, limit - (row[0] if row else 0)), limit
-            db.execute("INSERT INTO word_usage (principal) VALUES (%s) ON CONFLICT DO NOTHING", (bucket,))
-            used = db.execute("SELECT used FROM word_usage WHERE principal = %s FOR UPDATE", (bucket,)).fetchone()[0]
+                return max(0, limit - used), limit
             if not db.execute("""INSERT INTO word_requests (principal, request_hash)
                                  VALUES (%s, %s) ON CONFLICT DO NOTHING""",
                               (bucket, _key(str(operation)))).rowcount:

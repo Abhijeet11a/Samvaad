@@ -17,7 +17,7 @@ export function authRoute(path:string) {
   return Object.prototype.hasOwnProperty.call(routes,path) ? path as Route : undefined
 }
 
-// Remove the fragment before React mounts. Never put the secret in a form field or storage.
+// Remove email fragments before React mounts. Keep them out of form fields and storage.
 function takeToken() {
   if (!["/verify-email","/reset-password"].includes(location.pathname)) return ""
   const value = location.hash.slice(1)
@@ -36,7 +36,7 @@ function GoogleMark() {
 }
 
 type ShellProps = {navigate:(url:string)=>void, light:boolean, onTheme:()=>void}
-type Props = ShellProps & {route:Route, account?:Account, reload:()=>Promise<void>, reason?:string}
+type Props = ShellProps & {route:Route, account?:Account, reload:(fresh?:boolean)=>Promise<boolean>, reason?:string}
 export function AuthPage({route,navigate,light,onTheme,account,reload,reason}:Props) {
   const [start,end,subtitle,action,endpoint] = routes[route]
   const signup = route==="/create-account"
@@ -44,23 +44,26 @@ export function AuthPage({route,navigate,light,onTheme,account,reload,reason}:Pr
   const forgot = route==="/forgot-password"
   const reset = route==="/reset-password"
   const entry = login || signup
+  const proof = reset || route==="/verify-email"
   const [visible,setVisible] = useState(false)
   const [busy,setBusy] = useState(false)
   const [checked,setChecked] = useState(false)
   const [waiting,setWaiting] = useState(false)
   const [error,setError] = useState("")
   const [done,setDone] = useState("")
+  const [recipient,setRecipient] = useState({name:"",email:""})
   const heading = useRef<HTMLHeadingElement>(null)
-  const token = useRef(initialToken)
+  const [token,setToken] = useState(initialToken)
   const enabled = account?.emailAuth===true && !account.signedIn
 
   useLayoutEffect(()=>{
     initialToken = ""
     const previous = document.title
     document.title = action+" · Samvaad"
-    heading.current?.focus({preventScroll:true})
-    return ()=>{ document.title = previous; token.current = "" }
+    return ()=>{ document.title = previous }
   },[action])
+  const checking = entry && publicStudio && ((!account && !checked) || account?.signedIn)
+  useLayoutEffect(()=>{ heading.current?.focus({preventScroll:true}) },[checking,done])
   useEffect(()=>{
     if (publicStudio && !account) void reload().then(()=>setChecked(true))
   },[account,reload])
@@ -90,6 +93,8 @@ export function AuthPage({route,navigate,light,onTheme,account,reload,reason}:Pr
     const name = String(data.get("name") ?? "").trim()
     const email = String(data.get("email") ?? "").trim()
     const password = String(data.get("password") ?? "")
+    const code = token || String(data.get("code") ?? "").trim()
+    if (proof && !/^[A-Za-z0-9_-]{43}$/.test(code)) return setError("Paste the complete code from your latest email.")
     if (Array.from(name).length>80) return setError("Use up to 80 characters for your name.")
     if (!forgot && (Array.from(password).length<15 || Array.from(password).length>128))
       return setError("Use 15 to 128 characters for your Samvaad password.")
@@ -97,19 +102,21 @@ export function AuthPage({route,navigate,light,onTheme,account,reload,reason}:Pr
     setError("")
     try {
       await accountRequest(endpoint,"POST",forgot ? {email} : entry ?
-        {email,password,...(signup && name ? {name} : {})} : {token:token.current,password})
+        {email,password,...(signup && name ? {name} : {})} : {token:code,password})
       if (login) {
-        // The user may have navigated back to the composer during the request.
-        await reload()
-        if (form.isConnected) setDone("Sign-in completed. Return to the site to check your account.")
+        if (await reload(true)) {
+          try { localStorage.setItem("samvaad-signed-in", String(Date.now())) } catch { /* Other tabs refresh on focus. */ }
+        } else if (form.isConnected) setError("Could not confirm sign-in. Check that cookies are enabled and try again.")
         return
       }
       if (!form.isConnected) return
       form.reset()
-      token.current = ""
+      setVisible(false)
+      setToken("")
       if (forgot || signup) {
-        setDone(forgot ? "If this email matches a password account, check your inbox for a reset link." :
-          "If this email is eligible, check your inbox for a verification link. You’ll need the password you just chose.")
+        setRecipient({name,email})
+        setDone(forgot ? "If this email matches a password account, look for a reset link in your inbox. It expires in 30 minutes." :
+          "If this email is eligible, look for a verification link in your inbox. Use it within 24 hours with the password you just chose.")
       } else {
         setDone(reset ? "Password updated. Log in again with your new password." : "Email verified. You can now log in.")
         void reload()
@@ -120,13 +127,24 @@ export function AuthPage({route,navigate,light,onTheme,account,reload,reason}:Pr
   }
 
   const terms = <a href="/terms" onClick={follow}>Terms</a>
-  if (entry && publicStudio && ((!account && !checked) || account?.signedIn))
+  if (checking)
     return <div className="auth"><p className="auth-body" role="status">Checking your account…</p></div>
   return <AuthShell navigate={navigate} light={light} onTheme={onTheme}>
-      <h1 tabIndex={-1} ref={heading}>{start} <em>{end}</em></h1>
+      <h1 tabIndex={-1} ref={heading}>{done && (forgot || signup) ? <>Check your <em>email</em></> : <>{start} <em>{end}</em></>}</h1>
       {reason && <p role="status">{reason}</p>}
-      {done ? <p role="status">{done}</p> : <>
-        <p>{subtitle}</p>
+      {done ? <>
+        <p role="status">{done}</p>
+        {(signup || forgot) && <>
+          <a className="auth-submit" href={signup?"/verify-email":"/reset-password"} onClick={follow}>
+            {signup?"Enter verification code":"Enter reset code"}
+          </a>
+          <small>Nothing yet? Check spam or try again in a few minutes. Only the latest email works.</small>
+          <button className="auth-retry" type="button" onClick={()=>setDone("")}>
+            {signup?"Resend verification email":"Request another link"}
+          </button>
+        </>}
+      </> : <>
+        <p>{signup && recipient.email ? "Enter your password again to request a new verification code." : subtitle}</p>
         {entry && (publicStudio && !authPaused ? <>
           <a className="google-auth" href="/api/auth/google" target="_blank" rel="noopener noreferrer"
             aria-label="Continue with Google (opens in a new tab)" onClick={()=>setWaiting(true)}>
@@ -135,20 +153,24 @@ export function AuthPage({route,navigate,light,onTheme,account,reload,reason}:Pr
           {waiting && <p role="status">Finish signing in with Google, then return to this tab.</p>}
           {enabled && <div className="auth-divider">or with email</div>}
         </> : <p role="status">Google sign-in is unavailable.</p>)}
-        {account?.signedIn ? <p role="status">Sign out from Account first. If you followed an email link, reopen it after signing out.</p> :
-          !entry && !forgot && !token.current ? <p role="alert">Open the full link from your email to continue.</p> :
+        {account?.signedIn ? <p role="status">Sign out from <a href="/account" onClick={follow}>Account</a> first. Then reopen the email or paste your code.</p> :
           entry && account && !enabled ? null : <form onSubmit={submit} method="post">
             <fieldset disabled={!enabled || busy}>
               {signup && <div><label htmlFor="auth-name">Name <span>(optional)</span></label>
-                <input id="auth-name" name="name" autoComplete="name" placeholder="Your name"/></div>}
+                <input id="auth-name" name="name" autoComplete="name" defaultValue={recipient.name} placeholder="Your name"/></div>}
               {(entry || forgot) && <div><label htmlFor="auth-email">Email</label>
-                <input id="auth-email" name="email" type="email" autoComplete="username" placeholder="you@example.com" required maxLength={254}/></div>}
+                <input id="auth-email" name="email" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false}
+                  defaultValue={recipient.email} placeholder="you@example.com" required maxLength={254}/></div>}
+              {proof && token && <button type="button" className="auth-retry" onClick={()=>{setToken(""); setError(""); setVisible(false)}}>Using another browser? Enter the email code</button>}
+              {proof && !token && <div><label htmlFor="auth-code">{reset?"Reset code":"Verification code"}</label>
+                <input id="auth-code" name="code" autoComplete="one-time-code" autoCapitalize="none" spellCheck={false}
+                  placeholder="Paste the code from your email" required/></div>}
               {!forgot && <div>
                 <div className="auth-row"><label htmlFor="auth-password">{reset?"New password":"Password"}</label>
                   {login && <a href="/forgot-password" onClick={follow}>Forgot password?</a>}</div>
                 <div className="password-field">
                   <input id="auth-password" name="password" type={visible?"text":"password"} autoComplete={signup || reset?"new-password":"current-password"}
-                    autoCapitalize="none" spellCheck={false} required placeholder={signup || reset?"Choose a password":"Your Samvaad password"}
+                    autoCapitalize="none" spellCheck={false} required minLength={15} placeholder={signup || reset?"Choose a password":"Your Samvaad password"}
                     aria-describedby={signup || reset?"password-help":undefined}/>
                   <button type="button" aria-label={visible?"Hide password":"Show password"} onClick={()=>setVisible(!visible)}>
                     {visible?<EyeOff/>:<Eye/>}
@@ -156,15 +178,20 @@ export function AuthPage({route,navigate,light,onTheme,account,reload,reason}:Pr
                 </div>
                 {(signup || reset) && <small id="password-help">Use 15–128 characters. Spaces are welcome.</small>}
               </div>}
-              <button className="auth-submit" type="submit">{busy?"Please wait…":action}</button>
+              <button className="auth-submit" type="submit">{busy?"Please wait…":signup && recipient.email?"Resend verification email":action}</button>
             </fieldset>
             {!enabled && <div role="status">{!account && publicStudio ? checked ? <>Could not check sign-in options. <button type="button" onClick={()=>{setChecked(false);void reload().then(()=>setChecked(true))}}>Retry</button></> : "Checking sign-in options…" :
               "Email sign-in and password recovery are unavailable."}</div>}
             {error && <p role="alert">{error}</p>}
           </form>}
+        {signup && enabled && !authPaused && <p className="agreement">Google and email sign-ins stay separate. Matching verified emails share word and dubbing limits.</p>}
+        {forgot && enabled && !authPaused && <p className="agreement">Use Continue with Google on the login page if you signed up with Google.</p>}
         {entry && <p className="agreement">By continuing, you agree to our {terms} and acknowledge our <a href="/privacy" onClick={follow}>Privacy Policy</a>.</p>}
       </>}
-      <div className="auth-switch">{login && done ? <a href="/" onClick={follow}>Back to site</a> : login ? <>New to Samvaad? <a href="/create-account" onClick={follow}>Create an account</a></> :
+      {proof && !done && enabled && <div className="auth-switch"><a href={reset?"/forgot-password":"/create-account"} onClick={follow}>
+        {reset?"Request another reset code":"Request another verification code"}
+      </a></div>}
+      <div className="auth-switch">{login ? <>New to Samvaad? <a href="/create-account" onClick={follow}>Create an account</a></> :
         <>{signup && !done && "Already have an account? "}<a href="/login" onClick={follow}>Log in</a></>}</div>
   </AuthShell>
 }

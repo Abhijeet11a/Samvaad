@@ -14,13 +14,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from services import identity, meter, policy, quota
+from services import brevo, email_auth, identity, meter, policy, quota
 from services.gateway import access, main, mix, dubs
 from services.projects import main as projects
 from services.voice import worker
 
 WEB = Path(__file__).resolve().parents[1] / "web"
-ACCOUNT = {"/api/account", "/api/auth/google", "/api/auth/callback", "/api/logout", "/api/feedback"}
+ACCOUNT = email_auth.PATHS | {"/api/account", "/api/auth/google", "/api/auth/callback", "/api/logout", "/api/feedback"}
 
 
 async def configured():
@@ -43,6 +43,8 @@ async def configured():
 async def lifespan(app):
     async with AsyncExitStack() as stack:
         if await configured():
+            if app.state.email_sender is not None and not await asyncio.to_thread(email_auth.ready):
+                app.state.email_sender = None
             # The hosted process never reads workstation allowances or .env files.
             def temporary(module, name, value):
                 stack.callback(setattr, module, name, getattr(module, name))
@@ -83,8 +85,10 @@ def create_app(web: Path):
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None,
                   redirect_slashes=False)
     app.state.live = False
+    app.state.email_sender = brevo.configured_sender()
     app.include_router(identity.router)
     app.include_router(dubs.router)
+    app.include_router(email_auth.router)
     app.include_router(main.app.router)
     app.add_exception_handler(RequestValidationError, main.invalid)
 
@@ -97,7 +101,7 @@ def create_app(web: Path):
             return access.reject(403, "Hosted studio access is disabled.")
         origin = os.environ["PUBLIC_ORIGIN"]
         if any(len(request.headers.getlist(name)) > 1 for name in
-               ("origin", "host", "x-forwarded-for", "x-forwarded-proto", "content-length")):
+               ("origin", "host", "x-forwarded-for", "x-forwarded-proto", "content-length", "content-type")):
             return access.reject(400, "Ambiguous headers.")
         if "https://" + request.headers.get("host", "") != origin:
             return access.reject(403, "Invalid host.")
@@ -119,15 +123,25 @@ def create_app(web: Path):
                 if (not length.isdigit() or len(length) > 5 or int(length) > 16000
                         or "transfer-encoding" in request.headers):
                     return access.reject(413, "Request too large.")
+        if path in email_auth.PATHS:
+            if not email_auth.enabled(request):
+                return access.reject(503, "Email access is unavailable.")
+            if (request.method != "POST" or request.url.query or
+                    request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json"
+                    or not request.headers.get("content-length")):
+                return access.reject(400, "Expected a JSON request.")
         try:
-            if path.startswith("/api/auth/") and os.getenv("PAUSE_GOOGLE_AUTH") == "1":
+            if path in {"/api/auth/google", identity.CALLBACK} and os.getenv("PAUSE_GOOGLE_AUTH") == "1":
                 return access.reject(503, "Google sign-in is paused during a security review.")
             if path in ACCOUNT:
                 response = await call_next(request)
-                if (response.status_code == 200 and
-                        (path == "/api/logout" or path == "/api/account" and request.method == "DELETE")):
-                    await asyncio.gather(*(access.revoke(key) for key, session in list(access.sessions.items())
-                                           if session.browser == request.state.browser_id))
+                if response.status_code == 200:
+                    browsers = getattr(request.state, "revoked_browsers", set())
+                    if path == "/api/logout":
+                        browsers.add(request.state.browser_id)
+                    if browsers:
+                        await asyncio.gather(*(access.revoke(key) for key, session in list(access.sessions.items())
+                                               if session.browser in browsers))
             else:
                 response = await studio(request, call_next)
         except HTTPException as exc:

@@ -16,7 +16,7 @@
 .auth h1 { font:820 clamp(32px,8.6vw,48px)/1.12 "Manrope Variable",sans-serif; letter-spacing:-.055em; text-wrap:balance; outline:none }
 .auth h1 em { font:italic 480 1.08em/1 "Newsreader Variable",Georgia,serif; letter-spacing:-.05em; color:var(--amber) }
 .auth-body>p { font-size:15px; color:var(--quiet); margin:10px auto 26px; text-wrap:balance }
-.auth a.google-auth,.auth button.auth-submit {
+.auth a.google-auth,.auth .auth-submit {
   display:flex; align-items:center; justify-content:center; width:100%; min-height:52px;
   gap:12px; border:1px solid var(--rim); border-radius:36px; font-size:16px; font-weight:750;
   color:var(--text); background:var(--panel); text-decoration:none; box-shadow:0 2px 4px #0000000a
@@ -40,8 +40,15 @@
 .password-field input { padding-right:54px }
 .password-field button { position:absolute; width:44px; height:44px; right:5px; top:50%; transform:translateY(-50%); color:var(--quiet) }
 .password-field svg { width:20px; height:20px }
-.auth button.auth-submit { margin-top:6px; color:var(--canvas); background:var(--text); box-shadow:0 4px 10px #0002 }
-.auth button.auth-submit:enabled:hover { background:color-mix(in srgb,var(--text) 88%,var(--canvas)) }
+.auth .auth-submit { margin-top:6px; color:var(--canvas); background:var(--text); box-shadow:0 4px 10px #0002 }
+.auth :is(a,button:enabled).auth-submit:hover { color:var(--canvas); background:color-mix(in srgb,var(--text) 88%,var(--canvas)) }
+.auth a.auth-submit+small { margin:18px auto 4px; text-wrap:balance }
+.auth .auth-retry { text-decoration:underline; text-underline-offset:3px; min-height:44px }
+.auth .auth-retry:hover { color:var(--amber) }
+.auth :disabled { cursor:default; opacity:.7 }
+.auth fieldset:disabled { opacity:1 }
+.auth fieldset>div { min-width:0 }
+.auth .password-field input::-ms-reveal { display:none }
 .auth-body .agreement { font-size:13px; margin:16px auto 0; max-width:370px; line-height:1.65 }
 .auth .auth-switch { color:var(--quiet); margin-top:22px }
 .auth-switch a { padding:10px 0 }

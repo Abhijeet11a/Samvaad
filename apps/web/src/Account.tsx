@@ -39,7 +39,7 @@ function Feedback() {
     </form>
 }
 
-export function AccountPage({account,reload,reason,checked}:{account?:Account,reload:()=>Promise<void>,reason:string,checked:boolean}) {
+export function AccountPage({account,reload,reason,checked}:{account?:Account,reload:()=>Promise<boolean>,reason:string,checked:boolean}) {
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState("")
   const title = useRef<HTMLHeadingElement>(null)
@@ -59,18 +59,18 @@ export function AccountPage({account,reload,reason,checked}:{account?:Account,re
       else await accountRequest("logout","POST")
       markDirty(false)
       try { localStorage.setItem("samvaad-closed", randomId()) } catch { /* Server revoked access. */ }
-      window.location.replace(switching ? "/api/auth/google" : "/")
+      window.location.replace(switching ? (account?.emailAuth ? "/login" : "/api/auth/google") : "/")
     } catch { setError("Could not confirm this change. Try again.") }
     finally { setBusy(false) }
   }
   if (!account?.signedIn) return !account && checked ?
-    <><p role="alert">Unable to check your account.</p><button className="outline" onClick={reload}>Try again</button></> :
+    <><p role="alert">Unable to check your account.</p><button className="outline" onClick={()=>void reload()}>Try again</button></> :
     <p role="status">Checking your account…</p>
   const {remaining,limit,email,unlimited} = account
   return <section className="account-page" aria-labelledby="profile-title">
     <h1 id="profile-title" tabIndex={-1} ref={title}>Your <em>account</em></h1>
-    {email ? <p className="profile-email">Signed in with Google<strong>{email}</strong></p> :
-      <p>Signed in with Google. To display your email, choose Switch account and select your account again.</p>}
+    {email ? <p className="profile-email">Signed in with {account.provider==="email"?"email and password":"Google"}<strong>{email}</strong></p> :
+      <p>To display your email, choose Switch account and sign in again.</p>}
     {reason && <p role="status">{reason}</p>}
     <div className="account-balance">
       <p className="allowance">{unlimited ? <strong>Unlimited account words</strong> :
@@ -81,7 +81,7 @@ export function AccountPage({account,reload,reason,checked}:{account?:Account,re
     </div>
     <div className="account-actions" role="group" aria-label="Account actions">
       <div className="account-options">
-        {!authPaused && <button disabled={busy} onClick={()=>end(false,true)}>
+        {(!authPaused || account.emailAuth) && <button disabled={busy} onClick={()=>end(false,true)}>
           <UserRoundCog aria-hidden="true"/>Switch account
         </button>}
         <button disabled={busy} onClick={()=>end(false)}><LogOut aria-hidden="true"/>Sign out</button>
@@ -108,10 +108,14 @@ export function useAccount(navigate:(path:string)=>void, path:string) {
       navigate("/login")
     }
   },[account?.signedIn,path,navigate])
-  const reload = useRef(async()=>{
-    if (!publicStudio) return
-    try { setAccount(await readAccount()) }
-    catch { setAccount(undefined) }
+  const reload = useRef(async(fresh=false)=>{
+    if (!publicStudio) return false
+    try {
+      const next = await readAccount(fresh)
+      setAccount(next)
+      return next.signedIn
+    }
+    catch { setAccount(undefined); return false }
     finally { setChecked(true) }
   }).current
   useEffect(()=>{
@@ -122,18 +126,18 @@ export function useAccount(navigate:(path:string)=>void, path:string) {
       void reload()
     }
     function sessionChanged(event:StorageEvent) {
-      if (event.key==="samvaad-signed-in") void reload()
+      if (event.key==="samvaad-signed-in") void reload(true)
       if (event.key==="samvaad-closed") { markDirty(false); window.location.replace("/") }
     }
     function visible() { if (!document.hidden) void reload() }
     document.addEventListener("visibilitychange",visible)
     window.addEventListener("storage",sessionChanged)
-    window.addEventListener("focus",reload)
+    window.addEventListener("focus",visible)
     window.addEventListener("samvaad-quota",quota)
     return ()=>{
       document.removeEventListener("visibilitychange",visible)
       window.removeEventListener("storage",sessionChanged)
-      window.removeEventListener("focus",reload)
+      window.removeEventListener("focus",visible)
       window.removeEventListener("samvaad-quota",quota)
     }
   },[reload,navigate,account?.signedIn])
