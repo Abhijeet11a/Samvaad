@@ -468,7 +468,12 @@ function AccountReturn() {
     function check() {
       setStatus("Checking your account…")
       void readAccount().then(account=>{
-        if (active) setStatus(account.signedIn ? "Signed in" : "You’re signed out")
+        if (!active) return
+        if (account.signedIn) {
+          // Notify other tabs without sharing account details or session credentials.
+          try { localStorage.setItem("samvaad-signed-in", String(Date.now())) } catch { /* Focus and polling remain available. */ }
+        }
+        setStatus(account.signedIn ? "Signed in" : "You’re signed out")
       }).catch(()=>{ if (active) setStatus("Could not confirm sign-in") })
     }
     check()

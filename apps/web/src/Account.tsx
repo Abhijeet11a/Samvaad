@@ -121,17 +121,18 @@ export function useAccount(navigate:(path:string)=>void, path:string) {
       navigate(account?.signedIn ? "/account" : "/login")
       void reload()
     }
-    function closed(event:StorageEvent) {
+    function sessionChanged(event:StorageEvent) {
+      if (event.key==="samvaad-signed-in") void reload()
       if (event.key==="samvaad-closed") { markDirty(false); window.location.replace("/") }
     }
     function visible() { if (!document.hidden) void reload() }
     document.addEventListener("visibilitychange",visible)
-    window.addEventListener("storage",closed)
+    window.addEventListener("storage",sessionChanged)
     window.addEventListener("focus",reload)
     window.addEventListener("samvaad-quota",quota)
     return ()=>{
       document.removeEventListener("visibilitychange",visible)
-      window.removeEventListener("storage",closed)
+      window.removeEventListener("storage",sessionChanged)
       window.removeEventListener("focus",reload)
       window.removeEventListener("samvaad-quota",quota)
     }
