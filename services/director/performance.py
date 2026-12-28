@@ -111,14 +111,14 @@ def speech(text, speaker):
         left, right = before[-1:], text[match.end():match.end()+1]
         return " " if left.isalnum() and right.isalnum() else ""
 
+    from .script import labelled_line
+    label = labelled_line(text) if speaker else None
+    if label:
+        text = label[1]
     spoken = TOKEN.sub(render, text).strip()
-    if speaker:
-        # A canonical actor can have a shorter authored label.
-        from .script import labelled_speaker
-        label = re.escape(labelled_speaker(spoken.lstrip("… ")) or speaker)
-        if speaker == "Narrator":
-            label = "(?:Narrator|Narration|कथावाचक|Scene|दृश्य|Voiceover|Voice Over|वाचक)"
-        spoken = re.sub(r"^((?:…\s*)*)" + label + r"\s*(?::|\r?\n)\s*", r"\1", spoken, count=1, flags=re.I)
+    if speaker and not label:
+        # Screenplay-style standalone character on the preceding line.
+        spoken = re.sub(r"^((?:…\s*)*)" + re.escape(speaker) + r"\s*\r?\n\s*", r"\1", spoken, count=1, flags=re.I)
     return spoken.strip(), cues
 
 

@@ -4,7 +4,7 @@ import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-from .performance import STAGE
+from .performance import CUES, STAGE
 
 
 class Annotation(BaseModel):
@@ -22,7 +22,8 @@ class Block(Annotation):
 
 
 QUOTES = re.compile(r'“[^“”]+”|"[^"]+"|‘[^‘’]+’')
-LABEL = re.compile(r"^\s*([^\W\d_][\w\u0900-\u0d7f .’'-]{0,79}):\s*(?=\S)")
+LABEL = re.compile(r"^([^\W\d_][\w\u0900-\u0d7f .’'-]{0,79})")
+PAREN = re.compile(r"\(([^()\[\]<>\x00\r\n]{1,160})\)")
 CUE = re.compile(r"[A-Z][A-Z ’'-]{1,49}")
 NAME = r"([^\W\d_][^\W\d_’'-]*(?:[’'-][^\W\d_]+)*|[\u0900-\u0963]{1,50})"
 VERB = r"(?:said|whispered|asked|replied|shouted|cried|murmured|called|answered|says|asks|replies|whispers|kaha|bola|boli|poocha|pucha|कहा|बोली|बोला|पूछा|चिल्लाया|चिल्लाई)"
@@ -32,18 +33,49 @@ PRONOUNS = {"I", "He", "She", "We", "They", "You", "It", "वह", "उसने
 NARRATORS = {"narrator", "voiceover", "voice over", "वाचक", "narration", "कथावाचक", "scene", "दृश्य"}
 
 
-def labelled_speaker(text: str) -> str | None:
-    # A delivery cue can precede the character's name on the same line.
-    labelled = text.lstrip()
-    while cue := STAGE.match(labelled):
-        labelled = labelled[cue.end():].lstrip()
-    if match := LABEL.match(labelled):
-        name = match[1].strip()
-        if (name[-1].isdigit() and labelled[match.end():][:1].isdigit()
-                or re.search(r"\s" + VERB + "$", name, re.I)):
-            return None
-        return "Narrator" if name.casefold() in NARRATORS else name
+def _parenthetical(text: str) -> re.Match | None:
+    # Do not silence ordinary parenthetical speech, numbers or asides.
+    match = PAREN.match(text)
+    if match and re.fullmatch(r"[a-zA-Z ,;-]+", match[1]):
+        words = re.findall(r"[a-z]+", match[1].lower())
+        if any(w in CUES for w in words) and all(w in CUES or w in {"and", "very"} for w in words):
+            return match
     return None
+
+
+def labelled_line(text: str) -> tuple[str, str] | None:
+    """Return the explicit actor and a delivery copy, never edit the source span."""
+    line = text.lstrip()
+    prefix = []
+    while cue := STAGE.match(line):
+        prefix.append(cue[0])
+        line = line[cue.end():].lstrip()
+    match = LABEL.match(line)
+    if not match:
+        return None
+    name = match[1].strip()
+    rest = line[match.end():].lstrip(" \t")
+    while cue := STAGE.match(rest) or _parenthetical(rest):
+        if not cue[1].strip() or cue[1].isdecimal():
+            return None
+        prefix.append("[" + cue[1] + "]")
+        rest = rest[cue.end():].lstrip(" \t")
+    if not rest.startswith(":") or rest.startswith("://"):
+        return None
+    body = rest[1:].lstrip()
+    if (not body or (name[-1].isdigit() and body[0].isdigit())
+            or re.search(r"\s(?:" + VERB + r"|read|reads|wrote|explained)$", name, re.I)):
+        return None
+    while cue := _parenthetical(body):
+        prefix.append("[" + cue[1] + "]")
+        body = body[cue.end():].lstrip()
+    actor = "Narrator" if name.casefold() in NARRATORS else name
+    return actor, " ".join([*prefix, body])
+
+
+def labelled_speaker(text: str) -> str | None:
+    parsed = labelled_line(text)
+    return parsed[0] if parsed else None
 
 
 def attribute(before: str, after: str) -> str | None:
@@ -87,7 +119,7 @@ def split_script(text: str) -> list[Block]:
         if speaker := labelled_speaker(line):
             append(line, speaker)
         elif (CUE.fullmatch(line.strip()) and i < len(lines) and lines[i].strip()
-              and not LABEL.match(lines[i])):
+              and not labelled_speaker(lines[i])):
             append(line + lines[i], line.strip())
             i += 1
         else:

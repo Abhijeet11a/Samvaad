@@ -217,3 +217,24 @@ def test_malformed_markup_still_reaches_safety_guard(raw):
     from services.director.performance import speech
     spoken, _ = speech("Dev: " + raw + " Hello.", "Dev")
     assert any(character in spoken for character in "<>[]")
+
+
+def test_delivery_before_colon_keeps_cast_and_spoken_text(client):
+    source = ("Arushi [Nervously]: Are you sure?\nKabir [Reassuring]: Yes.\n"
+              "Arushi (Whispering): Sach batao, tumhe lagta hai hum kar payenge?\n"
+              "Kabir: (Warmly) Haan, bilkul.\nArushi [Laughing softly]: Really?\n"
+              "Kabir: [Excitedly] Listen: it works!\nArushi [Softly]: All right.\n"
+              "Kabir [Confidently]: Let's begin.")
+    project = client.post("/projects", json=scene(source, automatic=True)).json()
+    actors = {c["name"]: c["id"] for c in project["characters"]}
+    assert set(actors) == {"Arushi", "Kabir"}
+    assert len({c["voice"] for c in project["characters"]}) == 2
+    lines = project["lines"]
+    assert [line["character"] for line in lines] == [actors["Arushi"], actors["Kabir"]] * 4
+    assert "".join(line["text"] for line in lines) == source
+    assert [line["spoken"] for line in lines] == [
+        "Are you sure?", "Yes.", "Sach batao, tumhe lagta hai hum kar payenge?",
+        "Haan, bilkul.", "Really?", "Listen: it works!", "All right.", "Let's begin."]
+    assert lines[2]["emotion"] == "whisper"
+    assert lines[4]["sound"] == "LAUGH" and lines[4]["loudness"] < 1
+    assert lines[5]["emotion"] == "happy"

@@ -172,3 +172,30 @@ def test_length_stop_never_uses_partial_content_or_retries(provider, monkeypatch
     result = analyze_live("Mira: Almost there.")
     assert result.status_code == 502
     assert "incomplete" in result.json()["detail"] and len(provider) == 1
+
+
+def test_explicit_cued_speaker_wins_over_wrong_ai_label(provider):
+    block, = analyze_live("Kabir [Softly]: Hello, Aanya.").json()["blocks"]
+    assert block["speaker"] == "Kabir" and block["kind"] == "dialogue"
+    assert block["voice_type"] is None
+
+
+@pytest.mark.parametrize("source, speaker, spoken", [
+    ("Arushi: Hello: again.", "Arushi", "Hello: again."),
+    ("Arushi [Pause]: Wait.", "Arushi", "… Wait."),
+    ("[Softly] Dr. Rao (whispering) : Yes.", "Dr. Rao", "Yes."),
+    ("Kabir: (the last one) is here.", "Kabir", "(the last one) is here."),
+    ("Narrator [Softly]: At 12:30, rain fell.", "Narrator", "At 12:30, rain fell."),
+    ("It was 12:30.", "Narrator", "It was 12:30."),
+    ("Mira: (Softly 2) is the title.", "Mira", "(Softly 2) is the title."),
+    ("Mira [Softly] [Pause]: Hello.", "Mira", "… Hello."),
+    ("Mira: Meet at 12:30.", "Mira", "Meet at 12:30."),
+    ("https://example.org", "Narrator", "https://example.org"),
+    ("The sign read: Keep out.", "Narrator", "The sign read: Keep out."),
+])
+def test_label_boundaries(source, speaker, spoken):
+    from services.director.script import split_script
+    from services.director.performance import speech
+    block, = split_script(source)
+    assert block.speaker == speaker
+    assert speech(block.text, block.speaker)[0] == spoken
