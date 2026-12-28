@@ -84,7 +84,12 @@ class Login(Address):
     password: str = Field(min_length=15, max_length=128)
 
 
+# Keep login and verification compatible with previously issued credentials.
+NEW_PASSWORD_MAX = 18
+
+
 class Registration(Login):
+    password: str = Field(min_length=15, max_length=NEW_PASSWORD_MAX)
     name: str = Field(default="", max_length=80)
 
 
@@ -176,6 +181,8 @@ def forgot(request: Request, data: Address, tasks: BackgroundTasks):
 @router.post("/reset")
 def redeem(request: Request, data: Proof):
     reset = request.url.path.endswith("/reset")
+    if reset and len(data.password) > NEW_PASSWORD_MAX:
+        raise HTTPException(422, "Use 15 to 18 characters for your new password.")
     digest = identity._digest(data.token)
     admit(request, "proof", digest)
     bound = identity._digest(mailbox_code(request, data.token))

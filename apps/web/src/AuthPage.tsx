@@ -96,8 +96,10 @@ export function AuthPage({route,navigate,light,onTheme,account,reload,reason}:Pr
     const code = token || String(data.get("code") ?? "").trim()
     if (proof && !/^[A-Za-z0-9_-]{43}$/.test(code)) return setError("Paste the complete code from your latest email.")
     if (Array.from(name).length>80) return setError("Use up to 80 characters for your name.")
-    if (!forgot && (Array.from(password).length<15 || Array.from(password).length>128))
-      return setError("Use 15 to 128 characters for your Samvaad password.")
+    const passwordLimit = signup || reset ? 18 : 128
+    const length = Array.from(password).length
+    if (!forgot && (length<15 || length>passwordLimit))
+      return setError("Use 15 to "+passwordLimit+" characters for your Samvaad password.")
     setBusy(true)
     setError("")
     try {
@@ -176,7 +178,7 @@ export function AuthPage({route,navigate,light,onTheme,account,reload,reason}:Pr
                     {visible?<EyeOff/>:<Eye/>}
                   </button>
                 </div>
-                {(signup || reset) && <small id="password-help">Use 15–128 characters. Spaces are welcome.</small>}
+                {(signup || reset) && <small id="password-help">Use 15–18 characters. Spaces are welcome.</small>}
               </div>}
               <button className="auth-submit" type="submit">{busy?"Please wait…":signup && recipient.email?"Resend verification email":action}</button>
             </fieldset>
@@ -184,7 +186,6 @@ export function AuthPage({route,navigate,light,onTheme,account,reload,reason}:Pr
               "Email sign-in and password recovery are unavailable."}</div>}
             {error && <p role="alert">{error}</p>}
           </form>}
-        {signup && enabled && !authPaused && <p className="agreement">Google and email sign-ins stay separate. Matching verified emails share word and dubbing limits.</p>}
         {forgot && enabled && !authPaused && <p className="agreement">Use Continue with Google on the login page if you signed up with Google.</p>}
         {entry && <p className="agreement">By continuing, you agree to our {terms} and acknowledge our <a href="/privacy" onClick={follow}>Privacy Policy</a>.</p>}
       </>}

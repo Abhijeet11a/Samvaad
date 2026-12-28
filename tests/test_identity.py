@@ -539,7 +539,7 @@ def mail(browser):
 
 
 EMAIL = "Reader@Example.com"
-PASSWORD = "a long test phrase 123"
+PASSWORD = "a test phrase 123"
 CREDENTIALS = {"email": EMAIL, "password": PASSWORD}
 
 
@@ -560,7 +560,7 @@ def test_email_lifecycle(browser, mail, monkeypatch):
     assert browser.post("/api/auth/register", headers={"Origin": "https://other.example"},
                         json=CREDENTIALS).status_code == 403
     assert browser.post("/api/auth/register", content="x"*16001).status_code == 413
-    for bad in ("x"*14, "x"*129, "x"*15+"\x00", " "*16):
+    for bad in ("x"*14, "x"*19, "x"*129, "x"*15+"\x00", " "*16):
         r = submit(browser, "register", email=EMAIL, password=bad)
         assert r.status_code == 422 and bad not in r.text
     assert not mail.messages
@@ -661,7 +661,7 @@ def test_email_race_and_reset_expiry(browser, mail):
 def test_email_bounded_work_and_reserved_domain(browser, mail, monkeypatch):
     from services import email_auth
     monkeypatch.setenv("UNLIMITED_DOMAIN", "sarvam.ai")
-    data = dict(email="fixture@sarvam.ai", password="🔐"*128)
+    data = dict(email="fixture@sarvam.ai", password="🔐"*18)
     with email_auth.slot:
         assert submit(browser, "register", **data).status_code == 503
     assert not mail.messages
@@ -814,3 +814,24 @@ def test_email_links_bound_single_use_and_prefetch_safe(browser, mail):
         assert submit(browser, redeem, token=nonce, password=PASSWORD).is_success
         for replay in (nonce, code):
             assert submit(browser, redeem, token=replay, password=PASSWORD).status_code == 400
+
+
+@pytest.mark.parametrize("length", [15, 18])
+def test_new_password_boundaries_and_legacy_login(browser, mail, length):
+    from services.email_auth import hasher
+
+    password = "a" * length
+    assert submit(browser, "register", email=EMAIL, password=password).is_success
+    assert submit(browser, "verify", token=mail.messages.pop()[2], password=password).is_success
+    legacy = "b" * 128
+    with quota.connect() as db:
+        db.execute("UPDATE email_credentials SET password_hash=%s WHERE email=%s",
+                   (hasher.hash(legacy), EMAIL.lower()))
+    assert submit(browser, "login", email=EMAIL, password=legacy).is_success
+    assert browser.post("/api/logout").is_success
+    assert submit(browser, "forgot", email=EMAIL).is_success
+    token = mail.messages.pop()[2]
+    for invalid in (14, 19):
+        assert submit(browser, "reset", token=token, password="c" * invalid).status_code == 422
+    assert submit(browser, "reset", token=token, password="c" * length).is_success
+    assert submit(browser, "login", email=EMAIL, password="c" * length).is_success
