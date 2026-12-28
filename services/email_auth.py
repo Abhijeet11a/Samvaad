@@ -210,13 +210,13 @@ def redeem(request: Request, data: Proof):
 def login(request: Request, response: Response, data: Login):
     admit(request, "login", data.email)
     with quota.connect() as db:
-        row = db.execute("""SELECT principal,password_hash FROM email_credentials
+        row = db.execute("""SELECT principal,password_hash,email FROM email_credentials
                             WHERE email=%s AND verified FOR UPDATE""", (data.email,)).fetchone()
         # Unknown and pending accounts perform the same expensive Argon2 operation.
         valid = password_work(data.password, row[1] if row else None)
         if not row or not valid:
             raise HTTPException(401, "Email or password is incorrect.")
-        raw = secrets.token_urlsafe(32)
+        raw = identity.session_token(identity.verified_exemption(row[2], password_login=True))
         browser = request.state.browser_id
         db.execute("DELETE FROM google_challenges WHERE browser=%s", (browser,))
         if not identity.issue(db, browser, row[0], raw):

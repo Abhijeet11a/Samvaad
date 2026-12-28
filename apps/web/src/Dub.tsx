@@ -9,7 +9,7 @@ import { languages } from "./dubLanguages"
 import "./dub.css"
 
 type State = "pending" | "exporting" | "completed" | "failed"
-type Summary = {remaining:number,limit:number,maxSeconds:number,job?:string,state?:State,progress?:number,target?:string}
+type Summary = {unlimited?:boolean,remaining:number,limit:number,maxSeconds:number,job?:string,state?:State,progress?:number,target?:string}
 type Mix = {file:File,url:string}
 export const dubExports = new WeakMap<File,string>()
 const base = "/api/dubs"
@@ -91,6 +91,8 @@ function DubDialog({mix,close}:{mix:Mix,close:()=>void}) {
     return ()=>{c.abort();clearTimeout(timer)}
   },[job,pending,paused])
 
+  const available = summary && (summary.unlimited || summary.remaining>0)
+
   async function act(format?:"wav"|"mp3") {
     if(active.current || !summary) return
     const controller=active.current=new AbortController()
@@ -107,14 +109,14 @@ function DubDialog({mix,close}:{mix:Mix,close:()=>void}) {
         link.click()
         link.remove()
         window.setTimeout(()=>URL.revokeObjectURL(link.href),60000)
-      } else if(!format && clip && consent && !pending && summary.remaining>0) {
+      } else if(!format && clip && consent && !pending && available) {
         agree(false)
         const query=new URLSearchParams({source,target,speakers,consent:"synthetic-only",
           export:dubExports.get(mix.file) ?? "",start:String(clip.start),end:String(clip.end)})
         const data=await request("?"+query,signal,{method:"POST",body:""})
         if(!data?.job) throw Error("No job confirmation.")
         setAgain(false)
-        update({...summary,remaining:summary.remaining-1,job:data.job,state:"pending",target,progress:undefined})
+        update({...summary,remaining:summary.unlimited ? 0 : summary.remaining-1,job:data.job,state:"pending",target,progress:undefined})
       }
     } catch(e) {
       if(!signal.aborted) {
@@ -144,7 +146,7 @@ function DubDialog({mix,close}:{mix:Mix,close:()=>void}) {
     </div>
     <h2 id="dub-title" aria-live="polite">{title}</h2>
     {summary && <div className="dub-meta">
-      <strong>{summary.remaining} of {summary.limit} free dubs left</strong>
+      <strong>{summary.unlimited ? "Unlimited dubs" : summary.remaining+" of "+summary.limit+" free dubs left"}</strong>
       <span>{working || done ? targetLabel : "Up to "+limit+"s"}</span>
     </div>}
     {working && <>
@@ -160,11 +162,11 @@ function DubDialog({mix,close}:{mix:Mix,close:()=>void}) {
       <div className="dub-downloads">{(["wav","mp3"] as const).map(format=>
         <button key={format} type="button" disabled={!!busy} className={format==="wav"?"primary":"outline"} onClick={()=>act(format)}>
           <Download/>{busy===format?"Preparing…":"Download "+format.toUpperCase()}</button>)}</div>
-      {!!summary.remaining && <button className="dub-link" onClick={()=>{setAgain(true);report("");agree(false)}}>Dub another language</button>}
+      {available && <button className="dub-link" onClick={()=>{setAgain(true);report("");agree(false)}}>Dub another language</button>}
     </>}
     {summary && !working && !done && <>
       {summary.state==="failed" && <p role="alert">The last dub failed. Check your allowance before trying again.</p>}
-      {summary.remaining<=0 ? <p>More dubs on the first of next month (IST).</p> :
+      {!available ? <p>More dubs on the first of next month (IST).</p> :
         !dubExports.has(mix.file) ? <p role="alert">Export this WAV again to dub it.</p> :
         <>
           <DubClip file={mix.file} onChange={next=>{setClip(next);agree(false)}}/>
@@ -184,7 +186,7 @@ function DubDialog({mix,close}:{mix:Mix,close:()=>void}) {
           <label className="dub-consent"><input type="checkbox" checked={consent} onChange={e=>agree(e.target.checked)}/>
             I have rights to these synthetic voices and consent to Sarvam cloning them for this dub.</label>
           <button className="primary dub-start" disabled={!consent || !clip || !!busy} onClick={()=>act()}><Languages/>Upload &amp; dub</button>
-          <p>One dub per accepted job · Resets on the 1st (IST).</p>
+          <p>{summary.unlimited ? "Shared generation limits still apply." : "One dub per accepted job · Resets on the 1st (IST)."}</p>
         </>}
       {again && <button className="dub-link" onClick={()=>setAgain(false)}>Back to downloads</button>}
     </>}

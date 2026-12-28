@@ -257,10 +257,13 @@ def dub_month(now=None):
 def dub_allowance(principal: str, signed_in: Access, operation=None, *, month=None):
     """Separate monthly counters in the existing pseudonymous usage ledger.
 
-    A new month gets a different bucket. Neither the word balance nor the
-    unlimited word grant affects dubs. Count create and start against budget.
+    Exempt jobs retain replay protection and spend two provider attempts,
+    but never consume a monthly slot from the shared pool.
     """
+    exempt = signed_in is UNLIMITED
     limit = 5 if signed_in else 2
+    if exempt and operation is None:
+        return 0, 0
     try:
         with connect() as db:
             month = month or dub_month()
@@ -278,12 +281,14 @@ def dub_allowance(principal: str, signed_in: Access, operation=None, *, month=No
                                  VALUES (%s, %s) ON CONFLICT DO NOTHING""",
                               (bucket, _key(str(operation)))).rowcount:
                 raise HTTPException(409, REPLAY)
-            if used >= limit:
+            if not exempt and used >= limit:
                 raise HTTPException(402, "No free dubs remain this month.")
             if not db.execute("""UPDATE provider_budget SET attempts = attempts + 2
                                  WHERE singleton AND NOT stopped AND attempts + 2 <= %s""",
                               (_limit("GLOBAL_REQUEST_LIMIT"),)).rowcount:
                 raise HTTPException(503, UNAVAILABLE)
+            if exempt:
+                return 0, 0
             db.execute("UPDATE word_usage SET used = used + 1 WHERE principal = %s", (bucket,))
             return limit - used - 1, limit
     except (psycopg.Error, KeyError, ValueError):

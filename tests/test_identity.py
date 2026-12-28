@@ -409,6 +409,19 @@ def test_verified_grants(signing, monkeypatch, email, hd, expected):
         identity.verify(token(signing, email=email, hd=hd, email_verified=False), "nonce", signing.public_key())
 
 
+def dub_summary(browser, monkeypatch):
+    from collections import deque
+    from services.gateway import access
+
+    monkeypatch.setattr(access, "issued", deque())
+    monkeypatch.setattr(access, "sessions", {})
+    headers = {"authorization": "Bearer " + browser.post("/api/session").json()["token"]}
+    result = browser.get("/api/dubs", headers=headers)
+    assert result.status_code == 200
+    assert browser.delete("/api/session", headers=headers).is_success
+    return result.json()
+
+
 def test_exempt_session_and_shared_limits(browser, monkeypatch):
     async def exchange(*_):
         return "d" * 64, True, "team@example.invalid"
@@ -419,6 +432,7 @@ def test_exempt_session_and_shared_limits(browser, monkeypatch):
     result = browser.get("/api/auth/callback", params={"state": query["state"][0], "code": "test"})
     assert result.headers["location"] == "/signed-in"
     assert browser.get("/api/account").json()["unlimited"] is True
+    assert dub_summary(browser, monkeypatch) == dict(unlimited=True, remaining=0, limit=0, maxSeconds=30)
     principal = "d" * 64
     quota.charge(principal, quota.UNLIMITED, "speech", "word " * 3100)
     with pytest.raises(identity.HTTPException) as replay:
@@ -584,7 +598,7 @@ def test_email_lifecycle(browser, mail, monkeypatch):
     assert submit(browser, "login", email=EMAIL, password=PASSWORD+"!").json() == unknown.json()
     assert submit(browser, "login", **CREDENTIALS).is_success
     old = browser.cookies[identity.SIGNED]
-    assert not old.endswith(".u") and browser.get("/api/account").json()["limit"] == 3000
+    assert old.endswith(".u") and browser.get("/api/account").json()["unlimited"] is True
     assert browser.post("/api/logout").is_success
     assert submit(browser, "login", **CREDENTIALS).is_success
     assert old != browser.cookies[identity.SIGNED]
@@ -658,18 +672,37 @@ def test_email_race_and_reset_expiry(browser, mail):
     assert submit(browser, "login", **CREDENTIALS).is_success
 
 
-def test_email_bounded_work_and_reserved_domain(browser, mail, monkeypatch):
+@pytest.mark.parametrize("email,expected", [
+    ("Owner@example.com", True), ("owner+alias@example.com", False),
+    ("fixture@Sarvam.ai", True), ("fixture@sub.sarvam.ai", False),
+    ("fixture@sarvam.ai.example.com", False), ("fixture@evilsarvam.ai", False),
+])
+def test_verified_email_grants(browser, mail, monkeypatch, email, expected):
     from services import email_auth
+    monkeypatch.setenv("UNLIMITED_EMAIL", "owner@example.com")
     monkeypatch.setenv("UNLIMITED_DOMAIN", "sarvam.ai")
-    data = dict(email="fixture@sarvam.ai", password="🔐"*18)
+    data = dict(email=email, password="🔐"*18)
     with email_auth.slot:
         assert submit(browser, "register", **data).status_code == 503
     assert not mail.messages
     assert submit(browser, "register", **data).is_success
+    assert submit(browser, "login", **data).status_code == 401
+    assert not browser.get("/api/account").json()["signedIn"]
     assert submit(browser, "verify", token=mail.messages.pop()[2], password=data["password"]).is_success
     assert submit(browser, "login", **data).is_success
-    assert browser.get("/api/account").json()["limit"] == 3000
-    assert not browser.cookies[identity.SIGNED].endswith(".u")
+    info = browser.get("/api/account").json()
+    assert info.get("unlimited", False) is expected
+    assert browser.cookies[identity.SIGNED].endswith(".u") is expected
+    if expected:
+        assert dub_summary(browser, monkeypatch) == dict(unlimited=True, remaining=0, limit=0, maxSeconds=30)
+        assert browser.post("/api/logout").is_success
+        monkeypatch.delenv("UNLIMITED_EMAIL")
+        monkeypatch.delenv("UNLIMITED_DOMAIN")
+        assert submit(browser, "login", **data).is_success
+        assert browser.get("/api/account").json()["limit"] == 3000
+    else:
+        assert info["limit"] == 3000
+        assert dub_summary(browser, monkeypatch) == dict(remaining=5, limit=5, maxSeconds=30)
 
 
 def test_network_mail_limit(browser, mail):

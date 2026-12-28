@@ -47,8 +47,11 @@ def owned(key=None):
 
 @router.get("")
 async def summary():
-    remaining, limit = await asyncio.to_thread(quota.dub_allowance, *meter.actor.get())
+    principal, signed = meter.actor.get()
+    remaining, limit = await asyncio.to_thread(quota.dub_allowance, principal, signed)
     data = dict(remaining=remaining, limit=limit, maxSeconds=MAX_SECONDS)
+    if signed is quota.UNLIMITED:
+        data["unlimited"] = True
     if job := owned():
         data.update(job=job.key, state=job.state, progress=job.progress, target=job.target)
     return data
@@ -110,7 +113,8 @@ async def submit(request: Request, source: str, target: str, speakers: int, cons
         # If start lost its response, status checks must use the same remote ID.
         if not job.remote:
             job.state = "failed"
-            await asyncio.shield(asyncio.to_thread(quota.release_dub, principal, month, operation))
+            if signed is not quota.UNLIMITED:
+                await asyncio.shield(asyncio.to_thread(quota.release_dub, principal, month, operation))
         raise
     return {"job": job.key}
 

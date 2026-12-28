@@ -216,6 +216,20 @@ def start(request: Request):
     return RedirectResponse("https://accounts.google.com/o/oauth2/v2/auth?" + params, 303)
 
 
+def verified_exemption(email, *, google_hd=None, password_login=False):
+    """Only for verified provider addresses. Never normalize aliases for grants."""
+    email = email.lower()
+    domain = os.getenv("UNLIMITED_DOMAIN", "").lower()
+    return email == os.getenv("UNLIMITED_EMAIL", "").lower() or (
+        bool(domain) and email.rpartition("@")[2] == domain and
+        (password_login or (isinstance(google_hd, str) and google_hd.isascii() and google_hd.lower() == domain))
+    )
+
+
+def session_token(exempt):
+    return secrets.token_urlsafe(32) + (".u" if exempt else "")
+
+
 def verify(raw, nonce, key):
     client = os.environ["GOOGLE_CLIENT_ID"]
     claims = jwt.decode(raw, key, algorithms=["RS256"], audience=client,
@@ -231,12 +245,7 @@ def verify(raw, nonce, key):
     if isinstance(email, str) and email.isascii() and re.fullmatch(r"[^@\s]+@[^@\s]+", email):
         if len(email) <= 254 and email.isprintable():
             display_email = email
-        email = email.lower()
-        domain = os.getenv("UNLIMITED_DOMAIN", "").lower()
-        hd = claims.get("hd")
-        exempt = (email == os.getenv("UNLIMITED_EMAIL", "").lower() or
-                  (email.split("@")[1] == domain and isinstance(hd, str)
-                   and hd.isascii() and hd.lower() == domain))
+        exempt = verified_exemption(email, google_hd=claims.get("hd"))
     return _opaque("google", claims["sub"]), exempt, display_email
 
 
@@ -303,7 +312,7 @@ async def callback(request: Request):
         principal, exempt, email = await exchange(params["code"], _opaque("pkce", state), _opaque("nonce", state))
     except (httpx.HTTPError, jwt.PyJWTError, KeyError, TypeError, ValueError, OSError):
         return bad
-    raw = secrets.token_urlsafe(32) + (".u" if exempt else "")
+    raw = session_token(exempt)
     if not await asyncio.to_thread(_finish, browser, digest, principal, raw, email):
         return bad
     response = RedirectResponse("/signed-in", 303, headers={"Referrer-Policy": "no-referrer"})

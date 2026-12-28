@@ -162,7 +162,7 @@ def test_crashed_tool_releases_hold_but_never_replays(db):
     with pytest.raises(HTTPException):
         quota.hold(GUEST, False, "crash", 500)
 
-@pytest.mark.parametrize("signed,limit", [(False, 2), (True, 5), (quota.UNLIMITED, 5)])
+@pytest.mark.parametrize("signed,limit", [(False, 2), (True, 5)])
 def test_dub_monthly_limit_and_replays(db, signed, limit):
     assert quota.dub_allowance(MEMBER, signed) == (limit, limit)
     op = uuid4()
@@ -183,6 +183,22 @@ def test_dub_monthly_limit_and_replays(db, signed, limit):
     assert quota.remaining() == 100 - 2 * limit
     assert quota.status(MEMBER, bool(signed))[0] == (3000 if signed else 500)
     assert quota.dub_allowance(MEMBER, signed) == (0, limit)
+
+
+def test_unlimited_dubs_keep_budget_replay_and_ordinary_balance(db, monkeypatch):
+    monkeypatch.setenv("GLOBAL_REQUEST_LIMIT", "15")
+    quota.dub_allowance(MEMBER, True, uuid4())
+    op = uuid4()
+    assert quota.dub_allowance(MEMBER, quota.UNLIMITED, op) == (0, 0)
+    with pytest.raises(HTTPException) as replay:
+        quota.dub_allowance(MEMBER, quota.UNLIMITED, op)
+    assert replay.value.status_code == 409
+    for _ in range(5):
+        quota.dub_allowance(MEMBER, quota.UNLIMITED, uuid4())
+    assert quota.dub_allowance(MEMBER, True) == (4, 5)
+    with pytest.raises(HTTPException) as stopped:
+        quota.dub_allowance(MEMBER, quota.UNLIMITED, uuid4())
+    assert stopped.value.status_code == 503 and quota.remaining() == 1
 
 
 def test_dub_budget_failure_is_atomic(db, monkeypatch):

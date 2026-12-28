@@ -73,7 +73,7 @@ export function AccountPage({account,reload,reason,checked}:{account?:Account,re
       <p>To display your email, choose Switch account and sign in again.</p>}
     {reason && <p role="status">{reason}</p>}
     <div className="account-balance">
-      <p className="allowance">{unlimited ? <strong>Unlimited account words</strong> :
+      <p className="allowance">{unlimited ? <strong>Unlimited account words and dubs</strong> :
         <><strong>{remaining.toLocaleString()}</strong> of {limit.toLocaleString()} account words left</>}</p>
       {!unlimited && <progress aria-label="Account words remaining" value={remaining} max={limit}/>}
       <p>{unlimited ? "Shared generation limits still apply." :
