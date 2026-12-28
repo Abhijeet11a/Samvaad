@@ -161,3 +161,60 @@ def test_crashed_tool_releases_hold_but_never_replays(db):
         quota.settle(GUEST, False, "crash", "late result")
     with pytest.raises(HTTPException):
         quota.hold(GUEST, False, "crash", 500)
+
+@pytest.mark.parametrize("signed,limit", [(False, 2), (True, 5), (quota.UNLIMITED, 5)])
+def test_dub_monthly_limit_and_replays(db, signed, limit):
+    assert quota.dub_allowance(MEMBER, signed) == (limit, limit)
+    op = uuid4()
+    quota.dub_allowance(MEMBER, signed, op)
+    with pytest.raises(HTTPException) as replay:
+        quota.dub_allowance(MEMBER, signed, op)
+    assert replay.value.status_code == 409
+
+    def attempt(_):
+        try:
+            quota.dub_allowance(MEMBER, signed, uuid4())
+            return 1
+        except HTTPException as exc:
+            assert exc.status_code == 402
+            return 0
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        assert sum(pool.map(attempt, range(limit + 2))) == limit - 1
+    assert quota.remaining() == 100 - 2 * limit
+    assert quota.status(MEMBER, bool(signed))[0] == (3000 if signed else 500)
+    assert quota.dub_allowance(MEMBER, signed) == (0, limit)
+
+
+def test_dub_budget_failure_is_atomic(db, monkeypatch):
+    monkeypatch.setenv("GLOBAL_REQUEST_LIMIT", "1")
+    with pytest.raises(HTTPException) as unavailable:
+        quota.dub_allowance(MEMBER, False, uuid4())
+    assert unavailable.value.status_code == 503
+    assert quota.dub_allowance(MEMBER, False) == (2, 2)
+    assert quota.remaining() == 1
+
+
+def test_dub_month_boundary(db, monkeypatch):
+    from datetime import datetime, timezone
+    before = datetime(2026, 12, 31, 18, 29, 59, tzinfo=timezone.utc)
+    after = before.replace(minute=30, second=0)
+    assert quota.dub_month(before) == "2026-12"
+    assert quota.dub_month(after) == "2027-01"
+    monkeypatch.setattr(quota, "dub_month", lambda: "2026-12")
+    assert quota.dub_allowance(GUEST, False, uuid4()) == (1, 2)
+    monkeypatch.setattr(quota, "dub_month", lambda: "2027-01")
+    assert quota.dub_allowance(GUEST, False) == (2, 2)
+    assert quota.remaining() == 98
+
+
+def test_dub_rejection_releases_only_allowance_once(db):
+    operation = uuid4()
+    month = quota.dub_month()
+    quota.dub_allowance(GUEST, False, operation)
+    for _ in range(2):
+        quota.release_dub(GUEST, month, operation)
+    assert quota.dub_allowance(GUEST, False) == (2, 2)
+    assert quota.remaining() == 98
+    with pytest.raises(HTTPException) as replay:
+        quota.dub_allowance(GUEST, False, operation)
+    assert replay.value.status_code == 409

@@ -1,13 +1,14 @@
 """Bounded, local story rendering. No caller-controlled file paths."""
 import asyncio
+import shutil
 import io
 import subprocess
 import tempfile
 import time
 import wave
 from pathlib import Path
-from typing import Literal
-from uuid import UUID
+from typing import BinaryIO, Literal
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
@@ -55,9 +56,26 @@ class Render:
 
 active: dict[tuple[Scope, UUID], Render] = {}
 slots = asyncio.Semaphore(2)
+# Only exact server-rendered mixes are eligible for voice-preserving dubbing.
+exports: dict[Scope, tuple[UUID, BinaryIO]] = {}
+
+
+def snapshot(target):
+    # One private, seekable file per session. The render directory still expires after download.
+    saved = tempfile.TemporaryFile()
+    try:
+        with target.open("rb") as source:
+            shutil.copyfileobj(source, saved)
+        saved.seek(0)
+        return saved
+    except BaseException:
+        saved.close()
+        raise
 
 
 def discard(scope):
+    if previous := exports.pop(scope, None):
+        previous[1].close()
     for (owner, _), render in active.items():
         if owner == scope:
             render.cancel()
@@ -198,7 +216,18 @@ async def export(key: UUID, mix: Mix):
                     await asyncio.gather(task, return_exceptions=True)
         finally:
             slots.release()
-        return Download(target, directory, job, "audio/wav" if mix.format == "wav" else "audio/mpeg")
+        response = Download(target, directory, job, "audio/wav" if mix.format == "wav" else "audio/mpeg")
+        if policy.hosted and mix.format == "wav":
+            saved = await asyncio.to_thread(snapshot, target)
+            if owner.closed.is_set():
+                saved.close()
+                raise HTTPException(401, "Session ended.")
+            if previous := exports.get(owner):
+                previous[1].close()
+            export_id = uuid4()
+            exports[owner] = (export_id, saved)
+            response.headers["X-Studio-Export"] = str(export_id)
+        return response
     except BaseException as exc:
         active.pop(job, None)
         await asyncio.to_thread(directory.cleanup)

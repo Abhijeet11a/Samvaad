@@ -1,4 +1,5 @@
 """Durable public allowances. A provider attempt is never refunded."""
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 import hashlib
 import os
@@ -214,3 +215,54 @@ def settle(principal: str, signed_in: Access, request_id: str, text: str) -> Non
     # Finalize oversized outputs before rejecting to prevent double settlement.
     if actual > held:
         raise denied(signed_in)
+
+
+def dub_month(now=None):
+    ist = timezone(timedelta(hours=5, minutes=30))
+    return (now or datetime.now(ist)).astimezone(ist).strftime("%Y-%m")
+
+
+def dub_allowance(principal: str, signed_in: Access, operation=None, *, month=None):
+    """Separate monthly counters in the existing pseudonymous usage ledger.
+
+    A new month gets a different bucket. Neither the word balance nor the
+    unlimited word grant affects dubs. Count create and start against budget.
+    """
+    limit = 5 if signed_in else 2
+    try:
+        with connect() as db:
+            month = month or dub_month()
+            bucket = hashlib.sha256(f"dubs:{month}:{principal}".encode()).hexdigest()
+            if operation is None:
+                row = db.execute("SELECT used FROM word_usage WHERE principal = %s", (bucket,)).fetchone()
+                return max(0, limit - (row[0] if row else 0)), limit
+            db.execute("INSERT INTO word_usage (principal) VALUES (%s) ON CONFLICT DO NOTHING", (bucket,))
+            used = db.execute("SELECT used FROM word_usage WHERE principal = %s FOR UPDATE", (bucket,)).fetchone()[0]
+            if not db.execute("""INSERT INTO word_requests (principal, request_hash)
+                                 VALUES (%s, %s) ON CONFLICT DO NOTHING""",
+                              (bucket, _key(str(operation)))).rowcount:
+                raise HTTPException(409, REPLAY)
+            if used >= limit:
+                raise HTTPException(402, "No free dubs remain this month.")
+            if not db.execute("""UPDATE provider_budget SET attempts = attempts + 2
+                                 WHERE singleton AND NOT stopped AND attempts + 2 <= %s""",
+                              (_limit("GLOBAL_REQUEST_LIMIT"),)).rowcount:
+                raise HTTPException(503, UNAVAILABLE)
+            db.execute("UPDATE word_usage SET used = used + 1 WHERE principal = %s", (bucket,))
+            return limit - used - 1, limit
+    except (psycopg.Error, KeyError, ValueError):
+        raise HTTPException(503, UNAVAILABLE) from None
+
+def release_dub(principal, month, operation):
+    """Return an unaccepted reservation exactly once. Never refund provider budget or allow replay."""
+    bucket = hashlib.sha256(f"dubs:{month}:{principal}".encode()).hexdigest()
+    try:
+        with connect() as db:
+            db.execute("SELECT used FROM word_usage WHERE principal = %s FOR UPDATE", (bucket,))
+            if db.execute("""INSERT INTO word_requests (principal, request_hash)
+                             SELECT principal, %s FROM word_requests WHERE principal = %s AND request_hash = %s
+                             ON CONFLICT DO NOTHING""",
+                          (_key(f"release:{operation}"), bucket, _key(str(operation)))).rowcount:
+                db.execute("UPDATE word_usage SET used = used - 1 WHERE principal = %s", (bucket,))
+    except (psycopg.Error, KeyError, ValueError):
+        raise HTTPException(503, UNAVAILABLE) from None

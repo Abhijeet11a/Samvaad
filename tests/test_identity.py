@@ -433,3 +433,82 @@ def test_exempt_session_and_shared_limits(browser, monkeypatch):
     assert stopped.value.status_code == 503
     assert browser.post("/api/logout").status_code == 200
     assert not browser.get("/api/account").json()["signedIn"]
+
+
+def test_hosted_dub_session_proof_and_downloads(browser, monkeypatch):
+    from services.gateway import mix, dub_provider, dubs
+    import io
+    import wave
+
+    def sound(frames):
+        out = io.BytesIO()
+        with wave.open(out, "wb") as w:
+            w.setparams((1, 2, 24000, 0, "NONE", "NONE"))
+            w.writeframes(bytes(frames * 2))
+        return out.getvalue()
+
+    audio = sound(30 * 24000)
+    calls = []
+
+    async def export(root, *args):
+        path = root / "story.wav"
+        path.write_bytes(audio)
+        return path
+
+    async def send(wav, source, target, speakers, **kwargs):
+        assert wav == sound(720000) and (source, target, speakers) == ("en-IN", "bn-IN", 2)
+        calls.append("submit")
+        return "remote"
+
+    async def state(job, target):
+        assert job == "remote" and target == "bn-IN"
+        return {"state": "completed"}
+
+    async def download(job, target):
+        calls.append("download")
+        return audio
+
+    monkeypatch.setattr(mix, "encode", export)
+    monkeypatch.setattr(dub_provider, "submit", send)
+    monkeypatch.setattr(dub_provider, "status", state)
+    monkeypatch.setattr(dub_provider, "download", download)
+    browser.get("/api/account")
+    token = "Bearer " + browser.post("/api/session").json()["token"]
+    browser.headers["authorization"] = token
+    base = "/api/dubs"
+    params = "?source=en-IN&target=bn-IN&speakers=2&consent=synthetic-only"
+    headers = {"idempotency-key": str(uuid4())}
+
+    def render():
+        result = browser.post("/api/exports/" + str(uuid4()), json=dict(project=str(uuid4()), format="wav",
+            clips=[dict(take=str(uuid4()), start=0, volume=1, fade=0)]))
+        assert result.status_code == 200 and result.content == audio
+        return result.headers["X-Studio-Export"]
+
+    assert browser.get(base).json() == dict(limit=2, remaining=2, maxSeconds=30)
+    assert browser.post(base+params, headers=headers).status_code == 422
+    params += "&export="+render()+"&start=0&end=720000"
+    assert browser.post(base+params.split("&consent")[0], headers=headers).status_code == 422
+    assert browser.post(base+params, content=b"x", headers=headers).status_code == 422
+    assert not calls
+    response = browser.post(base+params, headers=headers)
+    assert response.status_code == 202, response.text
+    path = base+"/"+response.json()["job"]
+    assert browser.post(base+params, headers=headers).status_code == 409
+    assert browser.get(path).json()["state"] == "completed"
+    assert browser.get(path+"/wav").content == audio
+    assert browser.get(path+"/mp3").content.startswith(b"ID3")
+    assert browser.post(base+params, headers=headers).status_code == 409
+    assert browser.get(base).json()["remaining"] == 1
+    assert calls == ["submit", "download"]
+    other = "Bearer " + browser.post("/api/session").json()["token"]
+    browser.headers["authorization"] = other
+    assert browser.get(path+"/wav").status_code == 404
+    assert browser.post(base+params, headers=headers).status_code == 422
+    audio = sound(30 * 24000 + 1)
+    path2 = base + params.split("&export=")[0] + "&export=" + render()
+    for start, end in [(-1, 24000),(0,720001),(1,720002),(0,23999),(100,90)]:
+        assert browser.post(f"{path2}&start={start}&end={end}", headers=headers).status_code == 422
+    browser.headers["authorization"] = token
+    assert browser.delete("/api/session").status_code == 200
+    assert not dubs.jobs

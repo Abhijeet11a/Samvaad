@@ -2,7 +2,8 @@ import { randomId } from "./randomId.ts"
 import { timed } from "./deadline.ts"
 import { Select } from "./Select"
 import { Progress } from "./Progress"
-import { apiFetch } from "./session.ts"
+import { Dub, dubExports } from "./Dub"
+import { apiFetch, publicStudio } from "./session.ts"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { api, type Job, type Line, type Character } from "./script"
 import { playbackOrigin, playbackWindow, defaults, mayClip, peaks, position, restore, type Setting } from "./mix"
@@ -52,6 +53,7 @@ export function Export({project,clips,disabled,initial,cache}:{cache?:Map<string
       } catch { /* The render response carries the final error. */ }
     },400)
     try {
+      let exportId = ""
       const blob = await timed(330000, undefined, async signal=>{
         const response = await apiFetch("/api/"+path(id),{method:"POST",headers:{"Content-Type":"application/json"},
           body:JSON.stringify({project,format,clips}),signal})
@@ -59,11 +61,13 @@ export function Export({project,clips,disabled,initial,cache}:{cache?:Map<string
           const detail = (await response.json()).detail
           throw Error(typeof detail==="string" ? detail : "Export up to 500 clips.")
         }
+        exportId=response.headers.get("X-Studio-Export") ?? ""
         return response.blob()
       })
       if (!blob.size || !blob.type.startsWith("audio/")) throw Error("Export unavailable. Check local services.")
       if (current.current!==id) return
       const file = new File([blob],"Samvaad."+format,{type:blob.type})
+      if(exportId) dubExports.set(file,exportId)
       cache?.clear()
       cache?.set(snapshot,file)
       setResult({url:URL.createObjectURL(file),file})
@@ -82,6 +86,7 @@ export function Export({project,clips,disabled,initial,cache}:{cache?:Map<string
       {result && <>
         {initial && <><p role="status">Your story is ready</p><audio controls preload="auto" src={result.url} aria-label="Finished story"/></>}
         <a href={result.url} download={result.file.name}>Download {format.toUpperCase()}</a>
+        {publicStudio && format==="wav" && !disabled && <Dub mix={result}/>}
         {share ? <button className="outline" onClick={async()=>{
           try { await navigator.share({files:[result.file]}) }
           catch (e) { if ((e as Error).name!=="AbortError") setError("Sharing unavailable. Download and attach the file instead.") }

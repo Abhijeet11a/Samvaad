@@ -1,0 +1,61 @@
+dialog.dub-dialog {
+  width:min(464px,100vw - 24px); max-height:92dvh; margin:auto; overflow:auto;
+  padding:clamp(18px,5vw,28px); color:var(--text); border:1px solid var(--line);
+  border-radius:24px; background:radial-gradient(ellipse at 5% 0%,#ffb65c19,transparent 55%),var(--panel);
+  box-shadow:0 32px 90px #0006,inset 0 1px #ffffff12; overscroll-behavior:contain;
+}
+.dub-dialog::backdrop {background:#090b10a8;backdrop-filter:blur(8px)}
+.dub-dialog button {min-height:44px;border-radius:12px}
+.dub-head,.dub-meta,.dub-count,.dub-meter,.dub-downloads {display:flex;align-items:center;gap:10px}
+.dub-head {justify-content:space-between}
+.dub-head button {color:var(--quiet);width:44px;margin-right:-8px}
+.dub-mark {display:grid;place-items:center;background:#ffb65c1f;border:1px solid #ffb65c4d;border-radius:14px;width:46px;height:46px;color:var(--amber)}
+.dub-mark svg {width:26px;height:26px}
+.dub-dialog h2 {font-size:clamp(22px,5vw,27px);line-height:1.2;letter-spacing:-.8px;margin:16px 0 8px}
+.dub-meta {font-size:13px;color:var(--quiet);flex-wrap:wrap;gap:6px 10px}
+.dub-meta strong {color:var(--amber)}
+.dub-meta span {border-left:1px solid var(--line);padding-left:10px}
+.dub-langs {display:grid;grid-template-columns:1fr 44px 1fr;align-items:end;gap:6px;margin-top:22px}
+.dub-langs>div {min-width:0}
+.dub-langs>div>span {display:block;color:var(--quiet);font-size:12px;font-weight:700;margin-bottom:6px}
+.dub-langs button.choice {width:100%;min-height:48px;padding:10px 12px;font-size:14px;border:1px solid var(--line);background:var(--canvas)}
+.dub-langs button.choice[aria-expanded=true] {border-color:var(--amber)}
+.dub-swap {color:var(--amber);margin-bottom:2px}
+.dub-count {margin:16px 0 0;border-block:1px solid var(--line);padding:10px 0;font-weight:700}
+.dub-count span {margin-right:auto}
+.dub-count button {width:44px;background:var(--raised)}
+.dub-count output {text-align:center;width:1.5em;font-variant-numeric:tabular-nums}
+.dub-consent {display:flex;cursor:pointer;align-items:start;gap:11px;margin:18px 0;font-size:13px;line-height:1.55}
+.dub-consent input {width:18px;height:18px;flex:none;margin:1px 0;accent-color:var(--amber)}
+.dub-dialog .dub-start {width:100%;min-height:48px;font-size:15px}
+.dub-dialog p {font-size:12px;line-height:1.5;text-align:center;color:var(--quiet);margin-top:12px}
+.dub-dialog p[role=alert] {color:var(--amber);display:block}
+.dub-dialog .dub-link {color:var(--quiet);margin:10px auto -6px;font-size:13px}
+.dub-downloads {margin-top:24px}
+.dub-downloads button {flex:1;min-height:48px;font-size:14px}
+.dub-wave {display:flex;height:76px;align-items:center;gap:4px;margin:14px 0;color:var(--amber)}
+.dub-wave i {flex:1;background:currentColor;border-radius:6px;animation:dub-pulse 1.4s infinite alternate ease-in-out}
+.dub-meter {color:var(--amber);font-variant-numeric:tabular-nums}
+.dub-meter progress {appearance:none;width:100%;height:7px;overflow:hidden;border:none;border-radius:20px;background:var(--line);accent-color:var(--amber)}
+.dub-meter progress::-webkit-progress-bar {background:transparent}
+.dub-meter progress::-webkit-progress-value {background:var(--amber);border-radius:20px}
+.dub-meter progress::-moz-progress-bar {background:var(--amber)}
+.dub-meter progress:indeterminate {background:linear-gradient(90deg,var(--line) 25%,var(--amber),var(--line) 75%) 50% 0/200% 100%;animation:dub-wait 1.6s infinite linear}
+@keyframes dub-pulse {to{transform:scaleY(.32);opacity:.5}}
+@keyframes dub-wait {from{background-position:150% 0}to{background-position:-50% 0}}
+@media(max-width:450px) {
+  .dub-downloads {align-items:stretch;flex-direction:column}
+  .dub-langs {grid-template-columns:1fr;gap:10px;position:relative}
+  .dub-langs button.choice {padding-right:50px}
+  .dub-swap {position:absolute;right:8px;top:calc(50% - 11px);background:var(--raised);border-color:var(--line);transform:rotate(90deg)}
+}
+@media(prefers-reduced-motion:reduce){.dub-wave i,.dub-meter progress:indeterminate{animation:none}}
+.dub-clip {margin-top:12px;border-block:1px solid var(--line);padding:4px 0 10px;font-size:13px;font-variant-numeric:tabular-nums}
+.dub-clip>div,.dub-clip label {display:flex;align-items:center;justify-content:space-between}
+.dub-clip button,.dub-clip output {color:var(--amber)}
+.dub-track {height:46px;position:relative;gap:1px}
+.dub-track i {flex:1;background:var(--quiet);border-radius:4px}
+.dub-track b {position:absolute;inset-block:0;border-inline:2px solid var(--amber);background:#ffb65c35}
+.dub-clip label {display:grid;grid-template-columns:36px minmax(0,1fr) 64px;gap:6px}
+.dub-clip span {text-align:right}
+.dub-clip input[type=range] {width:100%;height:44px;accent-color:var(--amber);margin:0;cursor:pointer;touch-action:pan-y}

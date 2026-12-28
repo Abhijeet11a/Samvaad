@@ -70,7 +70,7 @@ async def restrict(request: Request, call_next):
         if policy.hosted and session.browser != request.state.browser_id:
             return reject(403, "Open this project in the original browser.")
         deleting = path in {"/api/session", "/api/discard"}
-        assisted = path in {"/api/analyze", "/api/write", "/api/document", "/api/dictate",
+        assisted = path in {"/api/dubs", "/api/analyze", "/api/write", "/api/document", "/api/dictate",
                             "/api/review", "/api/translate", "/api/verify"}
         if not deleting and (not admit(session.requests, 600)
                              or assisted and (session.busy >= 3 or not admit(session.assisted, 20))):
@@ -105,6 +105,9 @@ async def revoke(token):
         return True
     session.scope.closed.set()
     mix.discard(session.scope)
+    if policy.hosted:
+        from services.gateway import dubs
+        dubs.jobs.pop(session.scope, None)
     marker = current.set(session.scope)
     try:
         # Each service also expires its own store if unreachable during cleanup.

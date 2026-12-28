@@ -121,7 +121,7 @@ def _resolve(request, response=None):
             response.set_cookie(GUEST, raw, max_age=GUEST_TTL, **COOKIE)
         account = row and row[0]
         if request.method == "POST" and request.url.path in {
-                "/api/analyze", "/api/write", "/api/translate", "/api/document",
+                "/api/dubs", "/api/analyze", "/api/write", "/api/translate", "/api/document",
                 "/api/verify", "/api/review", "/api/dictate"}:
             _rate(db, "tools", account or browser, 30, 600)
             _rate(db, "daily-tools", account or browser, 90, 86400)

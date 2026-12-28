@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from services import identity, meter, policy, quota
-from services.gateway import access, main, mix
+from services.gateway import access, main, mix, dubs
 from services.projects import main as projects
 from services.voice import worker
 
@@ -84,6 +84,7 @@ def create_app(web: Path):
                   redirect_slashes=False)
     app.state.live = False
     app.include_router(identity.router)
+    app.include_router(dubs.router)
     app.include_router(main.app.router)
     app.add_exception_handler(RequestValidationError, main.invalid)
 
