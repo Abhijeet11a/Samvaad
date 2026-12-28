@@ -238,3 +238,16 @@ def test_delivery_before_colon_keeps_cast_and_spoken_text(client):
     assert lines[2]["emotion"] == "whisper"
     assert lines[4]["sound"] == "LAUGH" and lines[4]["loudness"] < 1
     assert lines[5]["emotion"] == "happy"
+
+
+def test_roman_hint_preserves_manual_language_and_voice(client):
+    data = scene("Dev: Nomoshkar kemon acho? Come sit here.")
+    project = client.post("/projects", json=data).json()
+    actor = project["characters"][0]
+    project["lines"][0]["language"] = "ta-IN"
+    saved = client.post("/projects/" + project["id"], json=project).json()
+    data.update(id=project["id"], revision=saved["revision"], mode="sarvam")
+    data["blocks"][0]["language_hint"] = "bn-IN"
+    updated = client.post("/projects", json=data).json()
+    assert updated["lines"][0]["language"] == "ta-IN"
+    assert updated["characters"][0]["voice"] == actor["voice"]

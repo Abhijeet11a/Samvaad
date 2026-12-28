@@ -17,6 +17,7 @@ class Annotation(BaseModel):
 
 
 class Block(Annotation):
+    language_hint: str | None = Field(default=None, exclude_if=lambda v: v is None)
     hindi_phrases: list[str] | None = Field(default=None, exclude_if=lambda v: v is None)
     text: str
 

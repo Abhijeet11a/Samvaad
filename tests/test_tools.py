@@ -318,3 +318,24 @@ def test_seekable_mp4_limit(duration, tmp_path):
         parts = clips(audio, "audio/mp4")
         assert len(parts) == 7
         assert 179 <= sum(len(part) - 44 for part in parts) / 32000 <= 180
+
+
+def test_supported_languages_and_ambiguity(monkeypatch):
+    import asyncio
+    from services.gateway import languages
+    from services.director.performance import language
+    monkeypatch.setattr(languages, "remaining_requests", lambda: 100)
+    submit = AsyncMock(return_value={"language_code": "xx-IN", "script_code": "Latn"})
+    monkeypatch.setattr(tools, "submit", submit)
+    samples = ["Main office", "आप कैसे हैं", "ভালো আছি", "வணக்கம் நண்பா", "మీరు ఎలా",
+               "તમે કેમ", "ನೀವು ಹೇಗಿದ್ದೀರಿ", "സുഖം ആണോ", "तुम्ही कसे आहात", "ਤੁਸੀਂ ਕਿਵੇਂ", "ଆପଣ କେମିତି"]
+    cases = list(zip(samples, policy.LANGUAGES)) + [("Vanakkam! Naan nalla irukken. Welcome aboard!", "ta-IN"), ("Nomoshkar kemon acho? Come sit here.", "bn-IN"),
+        ("Hi Dev", "bn-IN"), ("Naan", "ta-IN"), ("Kemon acho naan irukken", "ta-IN"),
+        ("Vanakkam naan irukken", "xx-IN")]
+    blocks = [dict(text=text, speaker="Dev", language_hint=code, hindi_phrases=[]) for text, code in cases]
+    body = dict(blocks=blocks)
+    asyncio.run(languages.enrich(body, AsyncMock(is_disconnected=AsyncMock(return_value=False))))
+    for block, (text, code) in zip(blocks[:13], cases):
+        assert block["text"] == text and block.get("language_hint", language(text)) == code
+    assert all("language_hint" not in block for block in blocks[13:])
+    assert body["language_fallback"]

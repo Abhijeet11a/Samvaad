@@ -6,7 +6,8 @@ from fastapi import HTTPException
 
 from services.director.performance import HINDI, WORD, hindi_spans, speech, particles
 from services.gateway import tools
-from services.policy import remaining_requests
+from services.policy import LANGUAGES, remaining_requests
+from services.director.performance import SCRIPT, SCRIPTS
 
 
 # The model can select source spans, never write the spoken words. Restrict
@@ -81,17 +82,54 @@ async def convert_selected(rows, query, body):
             block.update(pronunciation=text, language_hint="hi-IN", hindi_hi=[])
 
 
+# Require two distinct words outside the cast before asking language ID.
+ROMAN = {
+    "bn-IN": "nomoshkar namaskar ami tumi apni kemon acho achho achen bhalo achi aami valo",
+    "ta-IN": "vanakkam naan neenga nalla irukken irukkinga eppadi enakku romba nandri",
+    "te-IN": "namaskaram nenu meeru ela unnaru unnanu bagunnanu baagunnanu",
+    "gu-IN": "kem cho tame majama maja chho chhu mane aabhar",
+    "kn-IN": "namaskara naanu neevu hegiddira chennagiddini iddini dhanyavadagalu",
+    "ml-IN": "namaskaram njan ningal engane undu sukham sukhamaano aanu nanni",
+    "mr-IN": "namaskar tumhi kase kashi aahat aahes mala aahe ahe majha",
+    "pa-IN": "sat sri akaal akal tusi kive kiven kiddan veere changa",
+    "od-IN": "namaskar apana kemiti achhanti achha mu bhala achhi",
+}
+
+
+def roman_candidates(text, names):
+    words = {w.lower() for w in WORD.findall(text) if not w.isupper()} - names
+    return {code for code, vocabulary in ROMAN.items()
+            if len(words.intersection(vocabulary.split())) >= 2}
+
+
 async def enrich(body, request):
     # Per-analysis cache only. Never share script fragments across sessions.
     blocks = body["blocks"]
     names = {word.lower() for block in blocks for word in WORD.findall(block["speaker"] or "")}
-    rows, legacy = [], []
+    rows, legacy, roman = [], [], []
     for block in blocks:
+        hint = block.pop("language_hint", None)
         phrases = block.pop("hindi_phrases", None)
+        text, _ = speech(block["text"], block["speaker"])
+        native = {SCRIPTS[(ord(ch)-0x900)//128] + "-IN" for ch in SCRIPT.findall(text)}
+        candidates = native or roman_candidates(text, names)
+        if len(candidates) > 1:
+            body["language_fallback"] = True
+            continue
+        if candidates and "hi-IN" not in candidates:
+            code = next(iter(candidates))
+            if (native or hint == code) and code in LANGUAGES:
+                block["language_hint"] = code
+            elif not native:
+                roman.append((block, text, code))
+            continue
+        if native and hint in ("mr-IN", "hi-IN"):
+            block["language_hint"] = hint
+            if hint == "mr-IN" or not phrases:
+                continue
         if phrases is None:
             legacy.append(block)
             continue
-        text, _ = speech(block["text"], block["speaker"])
         text = particles(text, block.get("hindi_hi", ()))
         tokens = list(selected_words(text, phrases, names))
         if tokens:
@@ -100,7 +138,7 @@ async def enrich(body, request):
             legacy.append(block)
     capacity = min(4, (await asyncio.to_thread(remaining_requests) or 0) - len(blocks))
     if capacity <= 0:
-        if rows:
+        if rows or roman:
             body["language_fallback"] = True
         return
     cache = {}
@@ -118,6 +156,15 @@ async def enrich(body, request):
     try:
         async with asyncio.timeout(15), tools.provider() as client:
             await convert_selected(rows, query, body)
+            for block, text, expected in roman:
+                result = await query("/text-lid", text[:1000])
+                lang = result and result.get("language_code")
+                if lang == "or-IN":
+                    lang = "od-IN"
+                if lang == expected and lang in LANGUAGES and result.get("script_code") == "Latn":
+                    block["language_hint"] = lang
+                else:
+                    body["language_fallback"] = True
             for block in legacy:
                 text, _ = speech(block["text"], block["speaker"])
                 # Devanagari is shared by Marathi and Hindi. Roman script can

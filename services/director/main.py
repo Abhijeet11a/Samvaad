@@ -9,7 +9,7 @@ from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .script import Annotation, Block, split_script
-from services.policy import exhausted, EMOTIONS
+from services.policy import exhausted, EMOTIONS, LANGUAGES
 
 app = FastAPI(title="Samvaad script director")
 Mode = Literal["local", "sarvam"]
@@ -35,6 +35,7 @@ class Analysis(BaseModel):
 
 
 class Label(Annotation):
+    language_hint: str | None = Field(default=None, exclude_if=lambda v: v is None)
     hindi_phrases: list[str] | None = Field(default=None, max_length=500)
     index: int
 
@@ -51,6 +52,9 @@ to Narrator. For dialogue reuse the speaker's exact name from the script across
 scenes. If the speaker is unclear, set speaker to null. Respect explicit Name: cues.
 Keep numbered roles distinct. Never use the addressee as the speaker. In quoted
 prose resolve unattributed turns only from established speakers and clear context.
+For language_hint choose from {', '.join(LANGUAGES)} based on spoken words,
+including Roman spellings mixed with English. Ignore names and directions.
+Use null for ambiguous, short or conflicting evidence.
 For hindi_phrases copy each contiguous Roman Hindi phrase EXACTLY as written
 in the spoken fragment, in order, including repeats. Separate at punctuation,
 English words, speaker names, proper nouns, tags, fillers and non-Latin text.
@@ -152,6 +156,7 @@ async def direct(blocks: list[Block], token: str, context: str = "") -> list[Blo
     cast = {b.speaker.casefold(): b.speaker for b in (split_script(context) if context else blocks)
             if b.speaker and b.kind == "dialogue"}
     for label, block in zip(labels, blocks, strict=True):
+        block.language_hint = label.language_hint if label.language_hint in LANGUAGES else None
         block.hindi_hi = label.hindi_hi
         block.hindi_phrases = label.hindi_phrases
         block.direction = label.direction
