@@ -436,7 +436,11 @@ def test_exempt_session_and_shared_limits(browser, monkeypatch):
 
 
 def test_hosted_dub_session_proof_and_downloads(browser, monkeypatch):
-    from services.gateway import mix, dub_provider, dubs
+    from services.gateway import access, mix, dub_provider, dubs
+    from collections import deque
+    # Keep both test tabs isolated from other tests sharing the process-wide session gate.
+    monkeypatch.setattr(access, "issued", deque())
+    monkeypatch.setattr(access, "sessions", {})
     import io
     import wave
 
