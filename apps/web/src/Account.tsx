@@ -78,7 +78,7 @@ function AccountPanel({account,reload,reason}:{account?:Account,reload:()=>Promi
     </>}
     {authPaused && <p role="status">Google sign-in and switching are paused during a security review.</p>}
     {signedIn ? <>
-      <p>Signed in with Google. Switching or signing out closes temporary studios in this browser. Save your work first.</p>
+      <p>You’re signed in. Switching or signing out closes temporary studios in this browser. Save your work first.</p>
       <div className="account-actions" role="group" aria-label="Account actions">
         <div className="account-options">
           {!authPaused && <button className="outline" disabled={busy} onClick={()=>end(false,true)}>

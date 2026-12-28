@@ -11,11 +11,11 @@ export const publicStudio = typeof document !== "undefined" &&
   document.querySelector<HTMLMetaElement>('meta[name="samvaad-mode"]')?.content === "public"
 export const authPaused = typeof document !== "undefined" && !!document.querySelector('meta[name="auth-paused"]')
 const credentials = publicStudio ? "same-origin" : "omit"
-export type Account = {signedIn:boolean, unlimited?:boolean, remaining:number, limit:number, accountLimit:number}
+export type Account = {signedIn:boolean, emailAuth?:boolean, unlimited?:boolean, remaining:number, limit:number, accountLimit:number}
 let checking:Promise<Account>|undefined
 let initialized = false
 
-export async function accountRequest(path:"account"|"feedback"|"logout", method:"GET"|"DELETE"|"POST", data?:object) {
+export async function accountRequest(path:"account"|"feedback"|"logout"|"auth/register"|"auth/login"|"auth/forgot"|"auth/verify"|"auth/reset", method:"GET"|"DELETE"|"POST", data?:object) {
   if (!publicStudio) throw Error("This service is unavailable in this preview.")
   const headers = new Headers()
   if (method === "POST") headers.set("Idempotency-Key",crypto.randomUUID())

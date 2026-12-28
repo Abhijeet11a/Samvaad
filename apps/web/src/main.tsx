@@ -1,5 +1,6 @@
 import { timed, checkAbort } from "./deadline.ts"
 import { Select } from "./Select"
+import { AuthPage, authRoute } from "./AuthPage"
 import { InfoPage } from "./InfoPage"
 import { Export } from "./mixer"
 import { Progress } from "./Progress"
@@ -338,9 +339,11 @@ function Studio() {
   const saveButton = dirty && <button className="primary press" disabled={locked || !title.trim()} onClick={()=>save()}>{saving ? "Saving…" : "Save changes"}</button>
   const close = ()=>setDrawer(undefined)
   const guidePage = !["/","/sample","/result","/studio"].includes(path)
+  const auth = authRoute(path)
   return <>
     {member.modal}
-    {guidePage && <InfoPage path={path} navigate={next=>next==="/" ? void home() : navigate(next)} onDelete={removeSession}/>}
+    {auth ? <AuthPage key={path} route={auth} navigate={navigate} account={member.account} reload={member.reload}
+      light={light} onTheme={()=>setLight(value=>!value)}/> : guidePage && <InfoPage path={path} navigate={next=>next==="/" ? void home() : navigate(next)} onDelete={removeSession}/>}
     {project && path==="/result" ? <main className="result-page"><section className="result-card">
       <small><a className="home-link" href="/" onClick={e=>{e.preventDefault();void home()}}>Samvaad</a> · {project.lines.length} lines</small>
       <h1>Your story</h1>
