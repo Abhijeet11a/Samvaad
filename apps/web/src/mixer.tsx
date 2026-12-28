@@ -238,8 +238,11 @@ export function useMixer(id:string|undefined, tracks:Track[], select:(i:number)=
     <div className="mix-bar">
       <span>{seconds(cursor)} / {seconds(length)}</span>
       <Select aria-label="Mix clip" value={focus.line} onChange={line=>{
-        setSelected(line)
-        select(byLine.get(line)!.index)
+        const clip = clips.find(c=>c.line===line)
+        if (!clip) return
+        setSelected(clip.line)
+        select(clip.track.index)
+        if (complete) void start(clip.start)
       }} options={clips.map(c=>({value:c.line,label:"#"+(c.track.index+1)+" · "+c.track.actor?.name+" · "+seconds(c.start)}))}/>
       <button disabled={!index} onClick={()=>move(-1)}>Earlier</button>
       <button disabled={index===settings.length-1} onClick={()=>move(1)}>Later</button>
