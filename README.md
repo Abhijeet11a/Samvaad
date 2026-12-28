@@ -6,7 +6,11 @@ A narrator might need a quieter reading, while two characters need distinct voic
 
 ## A first session for reviewers
 
-Start the [local studio](#quickstart) and choose **Try a sample**. For a smaller example, paste these lines into the composer.
+[Open Samvaad](https://samvaad-a87k.onrender.com) · [Watch the demo](https://x.com/OneAutumnMaple/status/2137064732481962470) · [Run locally](#quickstart)
+
+The free hosted service can take about a minute to wake after inactivity. If the first page returns 502, wait a minute and reload once. If it persists, use the demo or local setup.
+
+Choose **Try a sample** or paste these four lines under **Use an existing script**.
 
 ```text
 Narrator: The platform clock stopped at six.
@@ -17,27 +21,33 @@ Mira: I'm at the station.
 
 1. Choose **Edit in studio** for a first pass without live generation. Look for three cast entries, four lines and the same Mira on both turns. The name at the end of Mira’s first sentence belongs to the dialogue.
 2. Inspect the text, cue and voice for each line. Change one assignment and check the other turns for that character. Save your changes before leaving the editor.
-3. With authorized provider access, try **Generate audio** from the composer. The status identifies the current step. A moving bar means the duration is unknown. Counts show completed units where the studio can measure them.
-4. Listen for three things in the result. Does the narrator sound distinct? Does the English word “office” stay natural in the Hindi sentence? Is there enough space before Dev replies? Retake a line for delivery and use the timeline for spacing.
+3. For a rendered example, choose **WAV** and **Generate audio** from the composer. This sends the script to Sarvam and uses your allowance. Local generation requires provider access. The status identifies the current step. A moving bar means the duration is unknown. Counts show completed units where the studio can measure them.
+4. Listen for three things in the result. Does the narrator sound distinct? Does the English word “office” stay natural in the Hindi sentence? Is there enough space before Dev replies? Retake a line for delivery and check the spacing between replies.
 5. Download WAV for further editing or MP3 for a smaller listening copy. Play the downloaded file before closing the session.
+
+### Dub an exported story
+
+In the hosted studio, choose **Dub WAV** beside a finished WAV. For a mix longer than 30 seconds, select and preview a clip of 1–30 seconds. Shorter eligible mixes use the full recording. Set the source and target languages and the speaker count. Confirm you have the necessary voice rights and consent to cloning before choosing **Upload & dub**. Each accepted job uses one dub. The separate dubbing allowance resets on the first of the month (IST).
+
+Keep the tab open. You can close the dialog and reopen it to check progress. When the dub finishes, download WAV or MP3. Listen for speaker changes, pronunciation and timing against the original.
 
 ## Studio capabilities
 
 - Start with an idea, genre, cast and direction or paste an existing script. Edit a Sarvam 105B draft before using it. Import UTF-8 TXT and Markdown locally.
 - Use Sarvam 105B for contextual character analysis and performance suggestions. The original script remains the source of the spoken words.
 - Keep character IDs, voice assignments and line settings stable across edits in the current session. Add or remove characters as the cast changes.
-- Choose a language per line while keeping a character's assigned voice. Hindi and English have been tested with live speech.
+- Keep a character’s voice across languages. Try an English reply followed by a Hindi line, then review the language and emotion under **Direction**. Check names and mixed-language phrases by ear.
 - Adjust supported emotion, vocal sound, pace, pitch and loudness controls. Audition voices and generate independent takes with Sarvam's latest TTS model.
 - Compare takes, select the preferred recording, regenerate selected lines and play the full story in order.
 - Preview text from a PDF or a short voice note. Edit the result before starting a new script.
 - Translate a line or the whole story into a separate project. Review speaker, intent and emotion suggestions without changing direction.
 - Check a selected take against its words, inspect reported timings and confirm a preferred reading.
-- Arrange character tracks on a waveform timeline. Seek, reorder clips, adjust gaps or overlaps, set levels and fades, then export WAV or MP3 locally.
+- Arrange character tracks on a waveform timeline. Seek, reorder clips, adjust gaps or overlaps, set levels and fades, then export WAV or MP3.
 
 ## Produce a story
 
 1. Paste a script, import a file, dictate, draft from an idea or try the sample. Put speakers on separate lines with a name and colon. Keep spoken hesitations in the dialogue. Write performance cues such as `[Softly]` outside quotes.
-2. Choose **MP3** or **WAV** and **Generate audio**. This requests external AI processing. The director suggests voices and delivery, then Samvaad renders the lines and mixes them locally. Listen and download before leaving. Retry unfinished lines if needed.
+2. Choose **MP3** or **WAV** and **Generate audio**. This requests external AI processing. The director suggests voices and delivery, then Samvaad renders the lines and mixes them on the studio server. Listen and download before leaving. Retry unfinished lines if needed.
 3. **Edit in studio** opens the optional editor. Local analysis is available without live generation. Save voice or direction changes, then **Play story** to prepare changed lines and listen. Compare versions under Direction. Confirm and save a reading to keep it in the mix.
 4. Expand **Timeline** to seek, reorder clips or adjust levels, fades and gaps. Negative gaps overlap clips. **Export mix** renders a snapshot while you edit. **Share** uses the system picker where file sharing is supported.
 
@@ -86,7 +96,7 @@ flowchart TD
 | Direction | Python, FastAPI, Pydantic | Parse the source, validate proposed labels and prepare spoken text |
 | Projects | SQLite in memory | Associate speakers, revisions, takes and mix choices with one temporary session |
 | Rendering | Python workers and FFmpeg | Prepare audio, combine selected clips and encode the download |
-| Hosted accounts | Google OpenID Connect and PostgreSQL | Verify identity and enforce usage across sessions |
+| Hosted accounts | Google OpenID Connect, verified email and PostgreSQL | Verify identity and enforce usage across sessions |
 
 
 The React and TypeScript studio calls a FastAPI gateway. Separate services handle project storage, script direction and voice synthesis. Two voice workers rotate between sessions. Web Audio handles playback and FFmpeg renders on the studio server. A completed take stays attached to its source line, so changing another line does not require regenerating it. See [component sources and licenses](docs/components.md).
@@ -131,9 +141,9 @@ Run `python -m pytest`, `pnpm --dir apps/web test` and `pnpm --dir apps/web buil
 
 Where enabled, guests receive 500 words. Signing in adds a separate lifetime allowance of 3,000 words for a standard account. The account panel shows the applicable balance. Shared service limits still apply. There is no checkout or automatic renewal.
 
-Google handles authentication on its own domain. Samvaad verifies the response on the server and uses a pseudonymous identifier for usage accounting. The sign-in flow does not store your raw email or Google password. Feedback is separate and may include contact information you choose to provide.
+Choose **Continue with Google** or create an email account and verify it using the message sent to your inbox. For an email account, choose **Forgot password?** on the login page. The reset link expires in 30 minutes. After resetting, log in again. Google-only users should use Google’s recovery flow.
 
-**Switch account** closes temporary studios in the browser before opening Google’s account chooser. Download your audio and copy the script first. Canceling the chooser leaves you signed out. New sign-ins and switching are paused in the production image while the reported warning is investigated.
+Copy your script and download audio before switching accounts or signing out. Temporary studio work does not follow you between sessions. Account information and usage records are separate from temporary story audio. Only include contact details in feedback if you want to share them.
 
 ## Deployment notes
 
