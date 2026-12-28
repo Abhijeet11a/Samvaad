@@ -1,4 +1,4 @@
-import {useEffect, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent} from "react"
+import {useEffect, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode} from "react"
 import {ArrowLeft, Eye, EyeOff, Moon, Sun} from "lucide-react"
 import {Wordmark} from "./Landing"
 import {accountRequest, authPaused, publicStudio, type Account} from "./session"
@@ -35,8 +35,9 @@ function GoogleMark() {
   </svg>
 }
 
-type Props = {route:Route, navigate:(url:string)=>void, light:boolean, onTheme:()=>void, account?:Account, reload:()=>Promise<void>}
-export function AuthPage({route,navigate,light,onTheme,account,reload}:Props) {
+type ShellProps = {navigate:(url:string)=>void, light:boolean, onTheme:()=>void}
+type Props = ShellProps & {route:Route, account?:Account, reload:()=>Promise<void>, reason?:string}
+export function AuthPage({route,navigate,light,onTheme,account,reload,reason}:Props) {
   const [start,end,subtitle,action,endpoint] = routes[route]
   const signup = route==="/create-account"
   const login = route==="/login"
@@ -119,17 +120,11 @@ export function AuthPage({route,navigate,light,onTheme,account,reload}:Props) {
   }
 
   const terms = <a href="/terms" onClick={follow}>Terms</a>
-  const privacy = <a href="/privacy" onClick={follow}>Privacy</a>
   if (entry && publicStudio && ((!account && !checked) || account?.signedIn))
     return <div className="auth"><p className="auth-body" role="status">Checking your account…</p></div>
-  return <div className="auth">
-    <div className="mast">
-      <Wordmark home={()=>navigate("/")}/>
-      <div><button className="theme-toggle" aria-label={"Switch to "+(light?"dark":"light")+" mode"} onClick={onTheme}>{light?<Moon/>:<Sun/>}</button>
-        <a href="/" onClick={follow}><ArrowLeft/>Back to site</a></div>
-    </div>
-    <div className="auth-body" role="main">
+  return <AuthShell navigate={navigate} light={light} onTheme={onTheme}>
       <h1 tabIndex={-1} ref={heading}>{start} <em>{end}</em></h1>
+      {reason && <p role="status">{reason}</p>}
       {done ? <p role="status">{done}</p> : <>
         <p>{subtitle}</p>
         {entry && (publicStudio && !authPaused ? <>
@@ -171,7 +166,24 @@ export function AuthPage({route,navigate,light,onTheme,account,reload}:Props) {
       </>}
       <div className="auth-switch">{login && done ? <a href="/" onClick={follow}>Back to site</a> : login ? <>New to Samvaad? <a href="/create-account" onClick={follow}>Create an account</a></> :
         <>{signup && !done && "Already have an account? "}<a href="/login" onClick={follow}>Log in</a></>}</div>
+  </AuthShell>
+}
+
+export function AuthShell({navigate,light,onTheme,children}:ShellProps & {children:ReactNode}) {
+  function follow(e:MouseEvent<HTMLAnchorElement>) {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
+    e.preventDefault()
+    navigate(e.currentTarget.pathname)
+  }
+  return <div className="auth">
+    <div className="mast">
+      <Wordmark home={()=>navigate("/")}/>
+      <div><button className="theme-toggle" aria-label={"Switch to "+(light?"dark":"light")+" mode"} onClick={onTheme}>{light?<Moon/>:<Sun/>}</button>
+        <a href="/" onClick={follow}><ArrowLeft/>Back to site</a></div>
     </div>
-    <div role="contentinfo">{terms}<span aria-hidden="true">·</span>{privacy}</div>
+    <div className="auth-body" role="main">
+      {children}
+    </div>
+    <div role="contentinfo"><a href="/terms" onClick={follow}>Terms</a><span aria-hidden="true">·</span><a href="/privacy" onClick={follow}>Privacy</a></div>
   </div>
 }

@@ -1,5 +1,5 @@
 import { randomId } from "./randomId.ts"
-import {useEffect, useRef, useState, type FormEvent} from "react"
+import {useEffect, useLayoutEffect, useRef, useState, type FormEvent} from "react"
 import {CircleUserRound, LogOut, MessageSquare, Trash2, UserRoundCog, X} from "lucide-react"
 import {authPaused, markDirty, accountRequest, publicStudio, readAccount, type Account} from "./session"
 import "./account.css"
@@ -39,17 +39,16 @@ function Feedback() {
     </form>
 }
 
-function AccountPanel({account,reload,reason}:{account?:Account,reload:()=>Promise<void>,reason:string}) {
+export function AccountPage({account,reload,reason,checked}:{account?:Account,reload:()=>Promise<void>,reason:string,checked:boolean}) {
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState("")
-  const [waiting,setWaiting] = useState(false)
-
-  useEffect(()=>{
-    if (!waiting || account?.signedIn) return
-    const timer = window.setInterval(()=>{ if (!document.hidden) void reload() },5000)
-    const stop = window.setTimeout(()=>setWaiting(false),120000)
-    return ()=>{ window.clearInterval(timer); window.clearTimeout(stop) }
-  },[waiting,account?.signedIn,reload])
+  const title = useRef<HTMLHeadingElement>(null)
+  useLayoutEffect(()=>{
+    const previous = document.title
+    document.title = "Account · Samvaad"
+    title.current?.focus({preventScroll:true})
+    return ()=>{ document.title = previous }
+  },[account?.signedIn])
   async function end(remove:boolean, switching=false) {
     if (!remove && !window.confirm("This closes temporary studios in this browser. Save your script and download audio first. Continue?")) return
     if (remove && !window.confirm("Permanently delete your account and linked feedback and close temporary studios? A usage record remains to enforce the free limit. This cannot be undone.")) return
@@ -64,59 +63,51 @@ function AccountPanel({account,reload,reason}:{account?:Account,reload:()=>Promi
     } catch { setError("Could not confirm this change. Try again.") }
     finally { setBusy(false) }
   }
-  if (!account) return <><p role="alert">Unable to check your allowance.</p><button className="outline" onClick={reload}>Try again</button></>
-  const {remaining,limit,signedIn} = account
-  return <>
-
-    {signedIn && <p className="current-identity">{account.email ?
-      <>Signed in with Google<strong>{account.email}</strong></> :
-      "Email unavailable for this session. Switch account and select your Google account to refresh it."}</p>}
-    {reason && !waiting && <p role="status">{reason}</p>}
-    {account.unlimited ? <>
-      <p className="allowance"><strong>Unlimited account words</strong></p>
-      <p>Shared generation limits and request limits still apply.</p>
-    </> : <>
-    <p className="allowance"><strong>{remaining.toLocaleString()}</strong> of {limit.toLocaleString()} {signedIn?"account":"guest"} words left</p>
-    <p>New recordings, retakes and AI tools use your allowance. Submitted work can count even if it fails or you cancel. Listening is free. Words don’t refill.</p>
-    </>}
-    {authPaused && <p role="status">Google sign-in and switching are paused during a security review.</p>}
-    {signedIn ? <>
-      <p>Switching or signing out closes temporary studios in this browser. Save your work first.</p>
-      <div className="account-actions" role="group" aria-label="Account actions">
-        <div className="account-options">
-          {!authPaused && <button className="outline" disabled={busy} onClick={()=>end(false,true)}>
-            <UserRoundCog aria-hidden="true"/>Switch account
-          </button>}
-          <button className="outline" disabled={busy} onClick={()=>end(false)}>
-            <LogOut aria-hidden="true"/>Sign out
-          </button>
-        </div>
-        <div className="account-danger">
-          <button disabled={busy} onClick={()=>end(true)}><Trash2 aria-hidden="true"/>Delete account</button>
-        </div>
+  if (!account?.signedIn) return !account && checked ?
+    <><p role="alert">Unable to check your account.</p><button className="outline" onClick={reload}>Try again</button></> :
+    <p role="status">Checking your account…</p>
+  const {remaining,limit,email,unlimited} = account
+  return <section className="account-page" aria-labelledby="profile-title">
+    <h1 id="profile-title" tabIndex={-1} ref={title}>Your <em>account</em></h1>
+    {email ? <p className="profile-email">Signed in with Google<strong>{email}</strong></p> :
+      <p>Signed in with Google. To display your email, choose Switch account and select your account again.</p>}
+    {reason && <p role="status">{reason}</p>}
+    <div className="account-balance">
+      <p className="allowance">{unlimited ? <strong>Unlimited account words</strong> :
+        <><strong>{remaining.toLocaleString()}</strong> of {limit.toLocaleString()} account words left</>}</p>
+      {!unlimited && <progress aria-label="Account words remaining" value={remaining} max={limit}/>}
+      <p>{unlimited ? "Shared generation limits still apply." :
+        "Your lifetime account allowance is separate from your guest words. Signing in again won’t refill it."}</p>
+    </div>
+    <div className="account-actions" role="group" aria-label="Account actions">
+      <div className="account-options">
+        {!authPaused && <button disabled={busy} onClick={()=>end(false,true)}>
+          <UserRoundCog aria-hidden="true"/>Switch account
+        </button>}
+        <button disabled={busy} onClick={()=>end(false)}><LogOut aria-hidden="true"/>Sign out</button>
       </div>
-    </> : authPaused ? null : <>
-      <p>Sign in for a separate lifetime allowance of {account.accountLimit.toLocaleString()} free words. Google opens in another tab. Come back here to keep working on this script.</p>
-      <a className="outline google-login" href="/api/auth/google" target="_blank" rel="noopener noreferrer"
-        onClick={()=>{setWaiting(true)}}>Sign in with Google</a>
-      {waiting && <p role="status">Waiting for Google sign-in…</p>}
-    </>}
+      <p>Save your work first. Switching or signing out closes temporary studios in this browser.</p>
+      <div className="account-danger">
+        <button disabled={busy} onClick={()=>end(true)}><Trash2 aria-hidden="true"/>Delete account</button>
+      </div>
+    </div>
     {error && <p role="alert">{error}</p>}
-  </>
+  </section>
 }
 
-export function useAccount() {
+export function useAccount(navigate:(path:string)=>void, path:string) {
   const [account,setAccount] = useState<Account>()
   const [checked,setChecked] = useState(false)
-  const [panel,setPanel] = useState<"feedback"|"account">()
+  const [panel,setPanel] = useState(false)
   const [reason,setReason] = useState("")
   const dialog = useRef<HTMLDialogElement>(null)
-  const wasGuest = useRef(false)
   useEffect(()=>{
-    if (!account) return
-    if (wasGuest.current && account.signedIn && panel==="account") setPanel(undefined)
-    wasGuest.current = !account.signedIn
-  },[account,panel])
+    if (path!=="/login" && path!=="/account") setReason("")
+    if (path==="/account" && (account?.signedIn===false || !publicStudio)) {
+      history.replaceState(null,"","/login")
+      navigate("/login")
+    }
+  },[account?.signedIn,path,navigate])
   const reload = useRef(async()=>{
     if (!publicStudio) return
     try { setAccount(await readAccount()) }
@@ -127,7 +118,7 @@ export function useAccount() {
     if (!publicStudio) return
     function quota(e:Event) {
       setReason((e as CustomEvent<string>).detail)
-      setPanel("account")
+      navigate(account?.signedIn ? "/account" : "/login")
       void reload()
     }
     function closed(event:StorageEvent) {
@@ -144,7 +135,7 @@ export function useAccount() {
       window.removeEventListener("focus",reload)
       window.removeEventListener("samvaad-quota",quota)
     }
-  },[reload])
+  },[reload,navigate,account?.signedIn])
   useEffect(()=>{
     const node = dialog.current
     if (!node || !panel) return
@@ -152,21 +143,20 @@ export function useAccount() {
     else node.setAttribute("open","")
     return ()=>node.close?.()
   },[panel])
-  const label = account ? "Account" : checked ? "Retry" : "…"
-  const openAccount = async()=>{
-    setReason("")
-    await reload()
-    setPanel("account")
-  }
+  const label = account ? account.signedIn ? "Account" : "Log in" : checked ? "Retry" : "…"
   const button = publicStudio && <button type="button" className="account-toggle" aria-label={label}
-    disabled={!checked} onClick={openAccount}><CircleUserRound/><span>{label}</span></button>
+    disabled={!checked} onClick={()=>{
+      if (!account) { void reload(); return }
+      navigate(account.signedIn ? "/account" : "/login")
+      void reload()
+    }}><CircleUserRound/><span>{label}</span></button>
   const feedback = publicStudio && <button type="button" className="feedback-toggle" aria-label="Feedback"
-    onClick={()=>setPanel("feedback")}><MessageSquare/><span>Feedback</span></button>
-  const modal = panel && <dialog className="info account-dialog" ref={dialog} aria-labelledby="account-title"
-    onCancel={()=>setPanel(undefined)}>
-    <button aria-label="Close" type="button" onClick={()=>setPanel(undefined)}><X/></button>
-    <h2 id="account-title">{panel==="feedback"?"Share feedback":account?.signedIn?"Your account":"Guest account"}</h2>
-    {panel==="feedback" ? <Feedback/> : <AccountPanel account={account} reload={reload} reason={reason}/>}
+    onClick={()=>setPanel(true)}><MessageSquare/><span>Feedback</span></button>
+  const modal = panel && <dialog className="info account-dialog" ref={dialog} aria-labelledby="feedback-title"
+    onCancel={()=>setPanel(false)}>
+    <button aria-label="Close" type="button" onClick={()=>setPanel(false)}><X/></button>
+    <h2 id="feedback-title">Share feedback</h2>
+    <Feedback/>
   </dialog>
-  return {account,button,feedback,modal,reload}
+  return {account,button,feedback,modal,reload,checked,reason}
 }

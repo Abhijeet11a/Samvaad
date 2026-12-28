@@ -12,7 +12,7 @@ def check_actions(page, dialog, width):
                for name in ("Switch account", "Sign out", "Delete account")]
     for viewport in (320, 375, 390, 470, 1366):
         page.set_viewport_size({"width": viewport, "height": 844})
-        dialog.get_by_role("button", name="Close").focus()
+        dialog.locator("h1").focus()
         for button in buttons:
             page.keyboard.press("Tab")
             expect(button).to_be_focused()
@@ -82,11 +82,11 @@ def check(page, width):
     page.goto(ORIGIN + "/signed-in")
     expect(page.get_by_text("You’re signed out", exact=True)).to_be_visible()
     page.goto(ORIGIN)
-    expect(page.get_by_text("500 free words left")).to_be_visible()
+    expect(page.get_by_text("500 guest words left")).to_be_visible()
     if width < 600:
         page.locator(".theme-toggle").click()
     page.get_by_role("button", name="Try a sample").click()
-    script = page.get_by_label("Script", exact=True)
+    script = page.locator("textarea").first
     sample = script.input_value()
     assert "Aarav: [Nervously]" in sample and "Maa: [Laughs]" in sample
     assert "dupatta" in sample and page.url.endswith("/sample")
@@ -103,9 +103,11 @@ def check(page, width):
     assert sent == [dict(category="idea", message="Private suggestion", contact="")]
     page.keyboard.press("Escape")
     page.get_by_role("button", name="Generate audio").first.click()
-    expect(dialog.get_by_text("Sign in for more words.")).to_be_visible()
+    expect(page).to_have_url(ORIGIN + "/login")
+    expect(page.get_by_text("Sign in for more words.", exact=True).first).to_be_visible()
+    expect(dialog).to_have_count(0)
     with page.context.expect_page() as opened:
-        dialog.get_by_text("Sign in with Google").click()
+        page.locator(".google-auth").click()
     opened.value.wait_for_url("**/signed-in")
     expect(opened.value.get_by_text("Signed in", exact=True)).to_be_visible()
     opened.value.close()
@@ -114,7 +116,11 @@ def check(page, width):
     account = page.get_by_role("button", name="Account", exact=True)
     expect(account).to_be_visible()
     expect(page.get_by_role("link", name="Log in", exact=True)).to_have_count(0)
+    expect(page.locator(".word-balance")).to_contain_text("Unlimited account words" if width<600 else "3,000 account words left")
     account.click()
+    expect(page).to_have_url(ORIGIN + "/account")
+    expect(dialog).to_have_count(0)
+    dialog = page.locator(".account-page")
     expect(dialog.get_by_text("reader@example.invalid")).to_be_visible()
     expect(dialog.get_by_text("Sign out", exact=True)).to_be_visible(timeout=10000)
     if width < 600:
@@ -122,11 +128,13 @@ def check(page, width):
         expect(page.locator(".word-balance")).to_contain_text("Unlimited account words")
     else:
         expect(dialog.locator(".allowance")).to_contain_text("3,000 of 3,000")
+    page.get_by_text("Back to site").click()
     expect(script).to_have_value(sample)
+    account.click()
     check_actions(page, dialog, width)
     page.once("dialog", lambda d: d.dismiss())
     dialog.get_by_text("Switch account").click()
-    expect(script).to_have_value(sample)
+    expect(dialog).to_be_visible()
     page.on("dialog", lambda d: d.accept())
     if width < 600:
         dialog.get_by_text("Switch account").click()
@@ -135,7 +143,7 @@ def check(page, width):
         expect(page.locator(".word-balance")).to_contain_text("Unlimited account words")
     else:
         dialog.get_by_text("Sign out", exact=True).click()
-        expect(page.get_by_text("500 free words left")).to_be_visible()
+        expect(page.get_by_text("500 guest words left")).to_be_visible()
     expect(script).to_have_value("")
     assert not errors, errors
     print(width, "feedback, quota, sign-in, script, logout OK")

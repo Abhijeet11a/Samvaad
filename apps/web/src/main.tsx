@@ -1,6 +1,6 @@
 import { timed, checkAbort } from "./deadline.ts"
 import { Select } from "./Select"
-import { AuthPage, authRoute } from "./AuthPage"
+import { AuthPage, AuthShell, authRoute } from "./AuthPage"
 import { InfoPage } from "./InfoPage"
 import { Export } from "./mixer"
 import { Progress } from "./Progress"
@@ -18,7 +18,7 @@ import { ScriptTools, type Tool } from "./ScriptTools"
 import { toggleTheme, usePointerWave } from "./landingMotion"
 import { Landing } from "./Landing"
 import { apiFetch, discardSession, markDirty, publicStudio, authPaused, readAccount } from "./session"
-import { useAccount } from "./Account"
+import { AccountPage, useAccount } from "./Account"
 
 const lockedPreview = !!import.meta.env.VITE_HOSTED_LOCKED && !publicStudio
 type Status = { sarvam:boolean }
@@ -46,7 +46,6 @@ function Panel({name,compact,visible,close,children}:{
 }
 
 function Studio() {
-  const member = useAccount()
   const [title,setTitle] = useState("Untitled script")
   const [text,setText] = useState("")
   const [editing,setEditing] = useState(false)
@@ -54,6 +53,7 @@ function Studio() {
   const [create,setCreate] = useState(false)
   const [format,setFormat] = useState<"wav"|"mp3">("mp3")
   const [path,setPath] = useState(()=>["/sample","/result","/studio"].includes(location.pathname) ? "/" : location.pathname)
+  const member = useAccount(navigate,path)
   const [notice,setNotice] = useState("")
   const [phase,setPhase] = useState("")
   const rendered = useRef(new Map<string,File>())
@@ -342,7 +342,9 @@ function Studio() {
   const auth = authRoute(path)
   return <>
     {member.modal}
-    {auth ? <AuthPage key={path} route={auth} navigate={navigate} account={member.account} reload={member.reload}
+    {path==="/account" ? <AuthShell navigate={navigate} light={light} onTheme={()=>setLight(value=>!value)}>
+      <AccountPage account={member.account} reload={member.reload} checked={member.checked} reason={member.reason}/>
+    </AuthShell> : auth ? <AuthPage key={path} reason={member.reason} route={auth} navigate={navigate} account={member.account} reload={member.reload}
       light={light} onTheme={()=>setLight(value=>!value)}/> : guidePage && <InfoPage path={path} navigate={next=>next==="/" ? void home() : navigate(next)} onDelete={removeSession}/>}
     {project && path==="/result" ? <main className="result-page"><section className="result-card">
       <small><a className="home-link" href="/" onClick={e=>{e.preventDefault();void home()}}>Samvaad</a> · {project.lines.length} lines</small>
