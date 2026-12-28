@@ -114,7 +114,7 @@ export function InfoPage({path,navigate,onDelete}:{path:string,navigate:(path:st
         {page?.sections.map(([heading,text])=><section key={heading}><h2>{heading}</h2><p>{text}</p></section>)}
         {path==="/data-deletion" && <button className="outline" onClick={onDelete}>Delete now</button>}
         {path==="/privacy" && <a href="/data-deletion" onClick={route}>Data deletion <ArrowUpRight/></a>}
-        {["/privacy","/terms"].includes(path) && <a href="mailto:ab11vk18@gmail.com">ab11vk18@gmail.com <ArrowUpRight/></a>}
+        {["/privacy","/terms"].includes(path) && <a href="mailto:connectwithsamvaad@gmail.com">connectwithsamvaad@gmail.com <ArrowUpRight/></a>}
         {["/about","/terms"].includes(path) && <a href="https://github.com/Abhijeet11a/Samvaad/issues" target="_blank" rel="noreferrer">Contact via GitHub <ArrowUpRight/></a>}
         <a href="/" onClick={route}><ArrowLeft/>Return to composer</a>
       </article>
