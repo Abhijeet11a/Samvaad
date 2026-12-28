@@ -47,11 +47,12 @@ def test_google_rejects_wrong_claims(signing, changes):
         identity.verify(token(signing, **changes), "nonce", signing.public_key())
 
 
-def test_google_returns_only_pseudonym(signing):
+def test_google_email_does_not_change_pseudonym(signing):
     raw = token(signing, email="fixture@example.invalid")
-    subject, exempt = identity.verify(raw, "nonce", signing.public_key())
+    subject, exempt, email = identity.verify(raw, "nonce", signing.public_key())
+    assert email == "fixture@example.invalid"
     assert not exempt and len(subject) == 64 and (subject, exempt) == identity.verify(
-        token(signing, email="other@example.invalid"), "nonce", signing.public_key())
+        token(signing, email="other@example.invalid"), "nonce", signing.public_key())[:2]
     other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     with pytest.raises(jwt.InvalidSignatureError):
         identity.verify(raw, "nonce", other.public_key())
@@ -130,14 +131,21 @@ def test_browser_flow(browser, monkeypatch):
         assert identity.challenge(verifier) == query["code_challenge"][0]
         assert nonce == query["nonce"][0]
         calls.append(code)
-        return "b" * 64, False
+        return "b" * 64, False, "reader@example.invalid"
 
     monkeypatch.setattr(identity, "exchange", exchange)
     assert browser.get(callback, params={**params, "state": "x" * 43}).headers["location"] != "/signed-in"
     assert browser.get(callback, params=params).headers["location"] == "/signed-in"
     assert browser.get(callback, params=params).headers["location"] != "/signed-in"
     assert calls == ["test"]
-    assert browser.get("/api/account").json() == {"signedIn": True, "remaining": 3000, "limit": 3000, "accountLimit": 3000}
+    sealed = browser.cookies[identity.PROFILE]
+    assert "reader" not in sealed
+    assert browser.get("/api/account").json() == {"email": "reader@example.invalid", "signedIn": True, "remaining": 3000, "limit": 3000, "accountLimit": 3000}
+    for invalid in ("bad", identity._profile_cipher("other").encrypt(b"other@example.invalid").decode()):
+        browser.cookies.set(identity.PROFILE, invalid, domain="studio.example", path="/")
+        info = browser.get("/api/account").json()
+        assert info["signedIn"] and "email" not in info
+    browser.cookies.set(identity.PROFILE, sealed, domain="studio.example", path="/")
     old = browser.cookies[identity.SIGNED]
     browser.cookies.set(identity.SIGNED, old + ".u", domain="studio.example", path="/")
     assert not browser.get("/api/account").json()["signedIn"]
@@ -145,6 +153,7 @@ def test_browser_flow(browser, monkeypatch):
     with quota.connect() as db:
         assert old not in str(db.execute("SELECT * FROM account_sessions").fetchall())
     assert browser.post("/api/logout").status_code == 200
+    assert identity.PROFILE not in browser.cookies
     assert browser.cookies[identity.GUEST] == guest
     browser.cookies.set(identity.SIGNED, old, domain="studio.example", path="/")
     assert browser.get("/api/account").json() == {"signedIn": False, "remaining": 0, "limit": 500, "accountLimit": 3000}
@@ -167,7 +176,7 @@ def test_feedback_private_and_throttled(browser):
 
 def test_expiry_binding_and_account_deletion(browser, monkeypatch):
     async def exchange(*_):
-        return "c" * 64, False
+        return "c" * 64, False, None
 
     monkeypatch.setattr(identity, "exchange", exchange)
     browser.get("/api/account")
@@ -393,7 +402,7 @@ def test_verified_grants(signing, monkeypatch, email, hd, expected):
     monkeypatch.setenv("UNLIMITED_EMAIL", "owner@example.org")
     monkeypatch.setenv("UNLIMITED_DOMAIN", "team.example")
     raw = token(signing, email=email, hd=hd)
-    _, granted = identity.verify(raw, "nonce", signing.public_key())
+    _, granted, _ = identity.verify(raw, "nonce", signing.public_key())
     assert granted is expected
     with pytest.raises(ValueError):
         identity.verify(token(signing, email=email, hd=hd, email_verified=False), "nonce", signing.public_key())
@@ -401,7 +410,7 @@ def test_verified_grants(signing, monkeypatch, email, hd, expected):
 
 def test_exempt_session_and_shared_limits(browser, monkeypatch):
     async def exchange(*_):
-        return "d" * 64, True
+        return "d" * 64, True, "team@example.invalid"
 
     monkeypatch.setattr(identity, "exchange", exchange)
     browser.get("/api/account")

@@ -1,3 +1,4 @@
+import { randomId } from "./randomId.ts"
 import { timed, checkAbort } from "./deadline.ts"
 // One capability per document. Never put it in a URL, storage or the DOM.
 let pending: Promise<string> | undefined
@@ -11,14 +12,14 @@ export const publicStudio = typeof document !== "undefined" &&
   document.querySelector<HTMLMetaElement>('meta[name="samvaad-mode"]')?.content === "public"
 export const authPaused = typeof document !== "undefined" && !!document.querySelector('meta[name="auth-paused"]')
 const credentials = publicStudio ? "same-origin" : "omit"
-export type Account = {signedIn:boolean, emailAuth?:boolean, unlimited?:boolean, remaining:number, limit:number, accountLimit:number}
+export type Account = {signedIn:boolean, email?:string, emailAuth?:boolean, unlimited?:boolean, remaining:number, limit:number, accountLimit:number}
 let checking:Promise<Account>|undefined
 let initialized = false
 
 export async function accountRequest(path:"account"|"feedback"|"logout"|"auth/register"|"auth/login"|"auth/forgot"|"auth/verify"|"auth/reset", method:"GET"|"DELETE"|"POST", data?:object) {
   if (!publicStudio) throw Error("This service is unavailable in this preview.")
   const headers = new Headers()
-  if (method === "POST") headers.set("Idempotency-Key",crypto.randomUUID())
+  if (method === "POST") headers.set("Idempotency-Key",randomId())
   if (data) headers.set("Content-Type","application/json")
   return timed(12000, undefined, async signal=>{
     const response = await fetch("/api/"+path,{method,headers,credentials,redirect:"error",cache:"no-store",
@@ -33,7 +34,8 @@ export async function accountRequest(path:"account"|"feedback"|"logout"|"auth/re
 
 export function readAccount():Promise<Account> {
   return checking ??= accountRequest("account","GET").then(data=>{
-    if ((data.unlimited !== undefined && (data.unlimited !== true || data.signedIn !== true)) ||
+    if ((data.email !== undefined && (data.signedIn !== true || typeof data.email !== "string" || data.email.length>254)) ||
+        (data.unlimited !== undefined && (data.unlimited !== true || data.signedIn !== true)) ||
         typeof data.signedIn !== "boolean" || !Number.isSafeInteger(data.remaining) ||
         !Number.isSafeInteger(data.accountLimit) || data.accountLimit<1 || !Number.isSafeInteger(data.limit) || data.remaining<0 || data.remaining>data.limit) {
       throw Error("Could not confirm your free allowance.")
@@ -50,7 +52,7 @@ async function start() {
   return timed(8000, undefined, async signal=>{
     const response = await fetch("/api/session", {
       method:"POST", credentials, redirect:"error", cache:"no-store", signal,
-      headers:publicStudio ? {"Idempotency-Key":crypto.randomUUID()} : undefined
+      headers:publicStudio ? {"Idempotency-Key":randomId()} : undefined
     })
     if (!response.ok) throw Error("Could not start a session. Try again shortly.")
     const data = await response.json()
@@ -68,7 +70,7 @@ export async function apiFetch(path:string, options:RequestInit = {}) {
   if (discarded) throw Error("Session closed.")
   const headers = new Headers(options.headers)
   headers.set("Authorization", "Bearer " + key)
-  if (publicStudio && options.method==="POST") headers.set("Idempotency-Key",crypto.randomUUID())
+  if (publicStudio && options.method==="POST") headers.set("Idempotency-Key",randomId())
   const response = await fetch(path, {...options, headers, credentials, cache:"no-store", redirect:"error"})
   if (response.status === 401 && response.headers.get("WWW-Authenticate") === "Bearer") {
     throw Error("Session expired. Copy your script and reload to start again.")
@@ -102,7 +104,7 @@ if (typeof window !== "undefined") {
   window.addEventListener("pagehide", ()=>{
     discarded = true
     if (token) void fetch("/api/discard", {method:"POST",keepalive:true,credentials,redirect:"error",
-      headers:{Authorization:"Bearer " + token,...(publicStudio ? {"Idempotency-Key":crypto.randomUUID()} : {})}}).catch(()=>{})
+      headers:{Authorization:"Bearer " + token,...(publicStudio ? {"Idempotency-Key":randomId()} : {})}}).catch(()=>{})
     token = ""
     pending = undefined
   })

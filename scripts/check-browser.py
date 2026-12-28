@@ -60,8 +60,8 @@ def check(page, width):
             return route.fulfill(json={"ok": True})
         if path == "/api/account":
             if signed and width < 600:
-                return route.fulfill(json=dict(signedIn=True, unlimited=True, remaining=0, limit=0, accountLimit=3000))
-            return route.fulfill(json=dict(signedIn=signed, remaining=3000 if signed else 500,
+                return route.fulfill(json=dict(signedIn=True, email="reader@example.invalid", unlimited=True, remaining=0, limit=0, accountLimit=3000))
+            return route.fulfill(json=dict(signedIn=signed, **({"email":"reader@example.invalid"} if signed else {}), remaining=3000 if signed else 500,
                                            limit=3000 if signed else 500, accountLimit=3000))
         if path == "/api/analyze":
             progress = page.get_by_role("progressbar")
@@ -73,6 +73,8 @@ def check(page, width):
                                   "/api/catalog":dict(voices=[], languages=["en-IN"], sounds=[], emotions=[]),
                                   "/api/status":{"sarvam": True}}.get(path, {}))
 
+    if width < 600:
+        page.add_init_script("delete Object.hasOwn; delete Crypto.prototype.randomUUID")
     page.context.route("**/*", respond)
     page.set_default_timeout(6500)
     errors = []
@@ -108,6 +110,12 @@ def check(page, width):
     expect(opened.value.get_by_text("Signed in", exact=True)).to_be_visible()
     opened.value.close()
     page.bring_to_front()
+    expect(dialog).not_to_be_visible(timeout=10000)
+    account = page.get_by_role("button", name="Account", exact=True)
+    expect(account).to_be_visible()
+    expect(page.get_by_role("link", name="Log in", exact=True)).to_have_count(0)
+    account.click()
+    expect(dialog.get_by_text("reader@example.invalid")).to_be_visible()
     expect(dialog.get_by_text("Sign out", exact=True)).to_be_visible(timeout=10000)
     if width < 600:
         expect(dialog.get_by_text("Unlimited account words")).to_be_visible()

@@ -42,3 +42,7 @@
   .mast:has(.account-toggle) .account-toggle span { display:none }
   .mast:has(.account-toggle) { padding-inline:8px }
 }
+
+.account-dialog .current-identity { margin:12px 0; overflow-wrap:anywhere }
+.current-identity strong { display:block; color:var(--text); font-size:16px }
+.info.account-dialog { max-height:85vh; max-height:85svh }

@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 import httpx
 import jwt
+from cryptography.fernet import Fernet, InvalidToken
 import psycopg
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -23,6 +24,7 @@ from services import quota
 router = APIRouter(prefix="/api")
 GUEST = "__Host-samvaad-guest"
 SIGNED = "__Host-samvaad-account"
+PROFILE = "__Host-samvaad-profile"
 COOKIE = dict(secure=True, httponly=True, samesite="lax", path="/")
 GUEST_TTL = 30 * 86400
 SESSION_TTL = 86400
@@ -125,6 +127,7 @@ def _resolve(request, response=None):
             _rate(db, "daily-tools", account or browser, 90, 86400)
         if signed and not account and response is not None:
             response.delete_cookie(SIGNED, **COOKIE)
+            response.delete_cookie(PROFILE, **COOKIE)
         request.state.browser_id = browser
         if account and request.cookies[SIGNED].endswith(".u"):
             return account, quota.UNLIMITED
@@ -141,14 +144,32 @@ async def browser_id(request: Request) -> str:
     return request.state.browser_id
 
 
+def _profile_cipher(session_hash):
+    # A display-only cookie, encrypted and authenticated for one rotated session.
+    key = bytes.fromhex(_opaque("google-profile", session_hash))
+    return Fernet(base64.urlsafe_b64encode(key))
+
+
+def _profile(request, signed):
+    value = request.cookies.get(PROFILE, "")
+    if signed and value and len(value) <= 1024:
+        try:
+            email = _profile_cipher(_cookie(request, SIGNED)).decrypt(value.encode(), ttl=SESSION_TTL)
+            return {"email": email.decode("ascii")}
+        except (InvalidToken, UnicodeError):
+            pass
+    return {}
+
+
 @router.get("/account")
 def account(request: Request, response: Response):
     principal, signed = _resolve(request, response)
+    profile = _profile(request, signed)
     if signed is quota.UNLIMITED:
-        return {"signedIn": True, "unlimited": True, "remaining": 0, "limit": 0,
+        return {**profile, "signedIn": True, "unlimited": True, "remaining": 0, "limit": 0,
                 "accountLimit": quota.account_limit()}
     remaining, limit = quota.status(principal, signed)
-    return {"signedIn": signed, "remaining": remaining, "limit": limit, "accountLimit": quota.account_limit()}
+    return {**profile, "signedIn": signed, "remaining": remaining, "limit": limit, "accountLimit": quota.account_limit()}
 
 
 def challenge(verifier):
@@ -187,14 +208,17 @@ def verify(raw, nonce, key):
         raise ValueError("Invalid identity.")
     email = claims.get("email")
     exempt = False
+    display_email = None
     if isinstance(email, str) and email.isascii() and re.fullmatch(r"[^@\s]+@[^@\s]+", email):
+        if len(email) <= 254 and email.isprintable():
+            display_email = email
         email = email.lower()
         domain = os.getenv("UNLIMITED_DOMAIN", "").lower()
         hd = claims.get("hd")
         exempt = (email == os.getenv("UNLIMITED_EMAIL", "").lower() or
                   (email.split("@")[1] == domain and isinstance(hd, str)
                    and hd.isascii() and hd.lower() == domain))
-    return _opaque("google", claims["sub"]), exempt
+    return _opaque("google", claims["sub"]), exempt, display_email
 
 
 async def exchange(code, verifier, nonce):
@@ -249,13 +273,18 @@ async def callback(request: Request):
     if not await asyncio.to_thread(_claim, browser, digest):
         return bad
     try:
-        principal, exempt = await exchange(params["code"], _opaque("pkce", state), _opaque("nonce", state))
+        principal, exempt, email = await exchange(params["code"], _opaque("pkce", state), _opaque("nonce", state))
     except (httpx.HTTPError, jwt.PyJWTError, KeyError, TypeError, ValueError, OSError):
         return bad
     raw = secrets.token_urlsafe(32) + (".u" if exempt else "")
     if not await asyncio.to_thread(_finish, browser, digest, principal, raw):
         return bad
     response = RedirectResponse("/signed-in", 303, headers={"Referrer-Policy": "no-referrer"})
+    if email:
+        sealed = _profile_cipher(_digest(raw)).encrypt(email.encode("ascii")).decode("ascii")
+        response.set_cookie(PROFILE, sealed, max_age=SESSION_TTL, **COOKIE)
+    else:
+        response.delete_cookie(PROFILE, **COOKIE)
     response.set_cookie(SIGNED, raw, max_age=SESSION_TTL, **COOKIE)
     response.set_cookie(GUEST, request.cookies[GUEST], max_age=GUEST_TTL, **COOKIE)
     return response
@@ -276,6 +305,7 @@ def logout(request: Request, response: Response):
             db.execute("DELETE FROM account_sessions WHERE token_hash = %s AND browser = %s",
                        (_cookie(request, SIGNED), request.state.browser_id))
     response.delete_cookie(SIGNED, **COOKIE)
+    response.delete_cookie(PROFILE, **COOKIE)
     return {"ok": True}
 
 

@@ -1,3 +1,4 @@
+import { randomId } from "./randomId.ts"
 import {useEffect, useRef, useState, type FormEvent} from "react"
 import {CircleUserRound, LogOut, MessageSquare, Trash2, UserRoundCog, X} from "lucide-react"
 import {authPaused, markDirty, accountRequest, publicStudio, readAccount, type Account} from "./session"
@@ -58,7 +59,7 @@ function AccountPanel({account,reload,reason}:{account?:Account,reload:()=>Promi
       if (remove) await accountRequest("account","DELETE")
       else await accountRequest("logout","POST")
       markDirty(false)
-      try { localStorage.setItem("samvaad-closed", crypto.randomUUID()) } catch { /* Server revoked access. */ }
+      try { localStorage.setItem("samvaad-closed", randomId()) } catch { /* Server revoked access. */ }
       window.location.replace(switching ? "/api/auth/google" : "/")
     } catch { setError("Could not confirm this change. Try again.") }
     finally { setBusy(false) }
@@ -67,7 +68,9 @@ function AccountPanel({account,reload,reason}:{account?:Account,reload:()=>Promi
   const {remaining,limit,signedIn} = account
   return <>
 
-    {waiting && signedIn && <p role="status">Signed in. Your work is still open. Retry when you’re ready.</p>}
+    {signedIn && <p className="current-identity">{account.email ?
+      <>Signed in with Google<strong>{account.email}</strong></> :
+      "Email unavailable for this session. Switch account and select your Google account to refresh it."}</p>}
     {reason && !waiting && <p role="status">{reason}</p>}
     {account.unlimited ? <>
       <p className="allowance"><strong>Unlimited account words</strong></p>
@@ -78,7 +81,7 @@ function AccountPanel({account,reload,reason}:{account?:Account,reload:()=>Promi
     </>}
     {authPaused && <p role="status">Google sign-in and switching are paused during a security review.</p>}
     {signedIn ? <>
-      <p>You’re signed in. Switching or signing out closes temporary studios in this browser. Save your work first.</p>
+      <p>Switching or signing out closes temporary studios in this browser. Save your work first.</p>
       <div className="account-actions" role="group" aria-label="Account actions">
         <div className="account-options">
           {!authPaused && <button className="outline" disabled={busy} onClick={()=>end(false,true)}>
@@ -104,13 +107,21 @@ function AccountPanel({account,reload,reason}:{account?:Account,reload:()=>Promi
 
 export function useAccount() {
   const [account,setAccount] = useState<Account>()
+  const [checked,setChecked] = useState(false)
   const [panel,setPanel] = useState<"feedback"|"account">()
   const [reason,setReason] = useState("")
   const dialog = useRef<HTMLDialogElement>(null)
+  const wasGuest = useRef(false)
+  useEffect(()=>{
+    if (!account) return
+    if (wasGuest.current && account.signedIn && panel==="account") setPanel(undefined)
+    wasGuest.current = !account.signedIn
+  },[account,panel])
   const reload = useRef(async()=>{
     if (!publicStudio) return
     try { setAccount(await readAccount()) }
     catch { setAccount(undefined) }
+    finally { setChecked(true) }
   }).current
   useEffect(()=>{
     if (!publicStudio) return
@@ -122,10 +133,13 @@ export function useAccount() {
     function closed(event:StorageEvent) {
       if (event.key==="samvaad-closed") { markDirty(false); window.location.replace("/") }
     }
+    function visible() { if (!document.hidden) void reload() }
+    document.addEventListener("visibilitychange",visible)
     window.addEventListener("storage",closed)
     window.addEventListener("focus",reload)
     window.addEventListener("samvaad-quota",quota)
     return ()=>{
+      document.removeEventListener("visibilitychange",visible)
       window.removeEventListener("storage",closed)
       window.removeEventListener("focus",reload)
       window.removeEventListener("samvaad-quota",quota)
@@ -134,12 +148,18 @@ export function useAccount() {
   useEffect(()=>{
     const node = dialog.current
     if (!node || !panel) return
-    node.showModal()
-    return ()=>node.close()
+    if (typeof node.showModal==="function") node.showModal()
+    else node.setAttribute("open","")
+    return ()=>node.close?.()
   },[panel])
-  const label = account ? "Account" : "Free allowance"
+  const label = account ? "Account" : checked ? "Retry" : "…"
+  const openAccount = async()=>{
+    setReason("")
+    await reload()
+    setPanel("account")
+  }
   const button = publicStudio && <button type="button" className="account-toggle" aria-label={label}
-    onClick={()=>{setReason("");setPanel("account");void reload()}}><CircleUserRound/><span>{label}</span></button>
+    disabled={!checked} onClick={openAccount}><CircleUserRound/><span>{label}</span></button>
   const feedback = publicStudio && <button type="button" className="feedback-toggle" aria-label="Feedback"
     onClick={()=>setPanel("feedback")}><MessageSquare/><span>Feedback</span></button>
   const modal = panel && <dialog className="info account-dialog" ref={dialog} aria-labelledby="account-title"

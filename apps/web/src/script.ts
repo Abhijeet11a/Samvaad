@@ -1,3 +1,4 @@
+import { randomId } from "./randomId.ts"
 import { timed } from "./deadline.ts"
 import { apiFetch } from "./session.ts"
 export const limit = 10000
@@ -79,7 +80,7 @@ export const cancelJob = (job:Job) => api<Job>("jobs/" + encodeURIComponent(job.
 
 export async function submitJob(project:Project,line:string,force:boolean,cancelled:()=>boolean) {
   const job = await api<Job>("jobs",{
-    project:project.id,revision:project.revision,line,intent:crypto.randomUUID(),force
+    project:project.id,revision:project.revision,line,intent:randomId(),force
   })
   return cancelled() && activeJob(job) ? cancelJob(job) : job
 }

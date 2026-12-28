@@ -14,7 +14,7 @@ const routes = {
 } as const
 type Route = keyof typeof routes
 export function authRoute(path:string) {
-  return Object.hasOwn(routes,path) ? path as Route : undefined
+  return Object.prototype.hasOwnProperty.call(routes,path) ? path as Route : undefined
 }
 
 // Remove the fragment before React mounts. Never put the secret in a form field or storage.
@@ -120,6 +120,8 @@ export function AuthPage({route,navigate,light,onTheme,account,reload}:Props) {
 
   const terms = <a href="/terms" onClick={follow}>Terms</a>
   const privacy = <a href="/privacy" onClick={follow}>Privacy</a>
+  if (entry && publicStudio && ((!account && !checked) || account?.signedIn))
+    return <div className="auth"><p className="auth-body" role="status">Checking your account…</p></div>
   return <div className="auth">
     <div className="mast">
       <Wordmark home={()=>navigate("/")}/>

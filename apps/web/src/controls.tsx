@@ -1,3 +1,4 @@
+import { randomId } from "./randomId.ts"
 import { Select } from "./Select"
 import { useState } from "react"
 import { Pause, Play, Plus, Trash2 } from "lucide-react"
@@ -21,7 +22,7 @@ export function AddCharacter({project,catalog,change,focus}:Props) {
   return <form className="add" onSubmit={event => {
     event.preventDefault()
     if (!name.trim() || duplicate || !voice) return
-    const character = {id:crypto.randomUUID(),name:name.trim(),voice,language:catalog.languages[0],color:"#c8adff"}
+    const character = {id:randomId(),name:name.trim(),voice,language:catalog.languages[0],color:"#c8adff"}
     change({...project,characters:[...project.characters,character]})
     focus(character.id)
     setName("")

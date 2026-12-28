@@ -1,3 +1,4 @@
+import { randomId } from "./randomId.ts"
 import { timed } from "./deadline.ts"
 import { Select } from "./Select"
 import { Progress } from "./Progress"
@@ -38,7 +39,7 @@ export function Export({project,clips,disabled,initial,cache}:{cache?:Map<string
     else void render()
   },[])
   async function render() {
-    const id = crypto.randomUUID()
+    const id = randomId()
     current.current = id
     setKey(id)
     setPrepared(0)

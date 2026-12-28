@@ -99,21 +99,20 @@ export function Landing(p:Props) {
     e.preventDefault()
     p.navigate(pagePaths[name])
   }}>{name}</a>
-  const guest = publicStudio && !p.account?.signedIn
+  const guest = publicStudio && p.account?.signedIn===false
   return <div className="welcome" ref={root}>
     <div className="opening">
-      <div className="mast"><Wordmark home={p.home}/><div>
+      <div className={publicStudio?"mast public-mast":"mast"}><Wordmark home={p.home}/><div>
         <button className="language-toggle" aria-label={(p.languages.length || 11)+" languages"} onClick={()=>setInfo("Languages")}><Languages/><span>{p.languages.length || 11} languages</span></button>
         {p.feedback}
-        {!guest && p.accountButton}
         <button className="theme-toggle" aria-label={"Switch to "+(p.theme==="light"?"dark":"light")+" mode"} onClick={()=>toggleTheme(p.onTheme)}>{p.theme==="light"?<Moon/>:<Sun/>}</button>
-        {guest && <nav className="guest-actions" aria-label="Sign in">
-          {["/login","/create-account"].map(url=><a key={url} href={url} onClick={event=>{
+        {publicStudio && <div className="identity-slot">
+          {p.account?.signedIn ? p.accountButton : guest ? <a href="/login" onClick={event=>{
             if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
             event.preventDefault()
-            p.navigate(url)
-          }}>{url==="/login"?"Log in":"Create account"}</a>)}
-        </nav>}
+            p.navigate("/login")
+          }}>Log in</a> : p.accountButton}
+        </div>}
       </div></div>
       <div className="intro" role="main">
         <div className="headline"><h1>Give your script a <em>voice.</em></h1>
@@ -171,7 +170,7 @@ export function Landing(p:Props) {
           {new URLSearchParams(location.search).get("signIn")==="failed" && !p.account?.signedIn &&
             <p role="alert">Sign-in didn’t finish. Return to your original tab to try again.</p>}
           {(problem || p.error) && <p role="alert">{problem || p.error}</p>}
-          <div>{guest && p.accountButton}{!create && <button disabled={pending} onClick={()=>replace(sample)}><BookOpen/>Try a sample</button>}{!hosted && !create && !!p.text.trim() && <button disabled={pending} onClick={p.onEdit}>Edit in studio</button>}</div>
+          <div>{!create && <button disabled={pending} onClick={()=>replace(sample)}><BookOpen/>Try a sample</button>}{!hosted && !create && !!p.text.trim() && <button disabled={pending} onClick={p.onEdit}>Edit in studio</button>}</div>
         </div>
       </div>
     </div>

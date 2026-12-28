@@ -5,7 +5,7 @@
 }
 .auth a { color:var(--text); font-weight:750; text-underline-offset:3px }
 .auth a:hover { color:var(--amber) }
-.auth :is(a,button,input):focus-visible,.guest-actions a:focus-visible { outline:2px solid var(--amber); outline-offset:3px }
+.auth :is(a,button,input):focus-visible,.identity-slot a:focus-visible { outline:2px solid var(--amber); outline-offset:3px }
 .auth .mast>div { gap:18px }
 .auth .mast a { display:flex; align-items:center; gap:7px; min-height:44px; text-decoration:none }
 .auth .mast .theme-toggle { margin:0; width:44px; height:44px }
@@ -50,30 +50,30 @@
 .auth [role=contentinfo] { display:flex; align-items:center; justify-content:center; gap:10px; padding:10px 0 16px; color:var(--quiet) }
 .auth [role=contentinfo] a { color:inherit; font-size:13px; padding:13px 6px; text-decoration:none }
 .auth [role=contentinfo] a:hover { text-decoration:underline }
-.guest-actions { display:flex; gap:4px; margin-left:10px }
-.mast .guest-actions a {
-  display:flex; align-items:center; justify-content:center; min-height:44px; padding:0 14px;
-  border-radius:30px; font-size:14px; font-weight:750; text-decoration:none; color:var(--text)
+.identity-slot { display:flex; justify-content:center; min-width:92px; margin-left:10px }
+.mast .identity-slot :is(a,button) {
+  display:flex; align-items:center; justify-content:center; min-height:44px; padding:0 15px;
+  border-radius:30px; font-size:14px; font-weight:750; text-decoration:none;
+  background:var(--text); color:var(--canvas)
 }
-.mast .guest-actions a:last-child { background:var(--text); color:var(--canvas); padding-inline:20px }
-.mast .guest-actions a:hover { text-decoration:underline; text-underline-offset:3px }
-.welcome .below>div { flex-wrap:wrap; row-gap:4px }
+.identity-slot a:hover { text-decoration:underline; text-underline-offset:3px }
 @media(max-width:960px) {
-  .mast:has(.guest-actions) :is(.language-toggle,.feedback-toggle,.wordmark) span { display:none }
-  .mast:has(.guest-actions) .language-toggle svg { display:block }
+  .mast.public-mast :is(.language-toggle,.feedback-toggle,.wordmark) span { display:none }
+  .mast.public-mast .language-toggle svg { display:block }
 }
 @media(max-width:570px) {
-  .mast:has(.guest-actions) { display:grid; grid-template-columns:1fr auto; row-gap:8px }
-  .mast:has(.guest-actions)>div { display:contents }
-  .mast:has(.guest-actions) :is(.language-toggle,.feedback-toggle,.theme-toggle) { grid-row:1; grid-column:2; width:44px; height:44px; justify-self:end }
-  .mast:has(.guest-actions) .language-toggle { margin-right:92px }
-  .mast:has(.guest-actions) .feedback-toggle { margin-right:46px }
-  .guest-actions { grid-column:1/-1; grid-row:2; margin:0; justify-content:flex-end }
-  .mast .guest-actions a,.mast .guest-actions a:last-child { padding-inline:18px; font-size:14px }
+  .mast.public-mast { padding-inline:10px; gap:4px }
+  .mast.public-mast .identity-slot { min-width:70px; margin-left:5px }
+  .mast.public-mast .identity-slot :is(a,button) { padding-inline:10px; font-size:13px; min-height:42px }
+  .mast.public-mast .identity-slot .account-toggle span { display:inline }
+  .mast.public-mast .identity-slot svg { display:none }
+  .mast.public-mast>div>button { width:38px; min-width:38px; height:42px; margin:0; padding:6px }
   .auth .mast>div { gap:10px }
 }
 @media(max-width:365px) {
-  .mast:has(.guest-actions),.auth .mast { padding-inline:9px; gap:4px }
-
+  .mast.public-mast,.auth .mast { padding-inline:8px; gap:3px }
+  .mast.public-mast .wordmark { font-size:16px; gap:3px }
+  .mast.public-mast .wordmark svg { width:24px }
+  .mast.public-mast>div>button { width:34px; min-width:34px }
   .auth .mast>div { gap:6px; font-size:12px }
 }
