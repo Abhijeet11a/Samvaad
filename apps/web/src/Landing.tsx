@@ -11,7 +11,7 @@ import {toggleTheme, useLandingMotion} from "./landingMotion"
 import "./landing.css"
 
 type Props = {
-  lockedPreview:boolean, account?:Account, accountButton:ReactNode, feedback:ReactNode,
+  lockedPreview:boolean, availability:string, account?:Account, accountButton:ReactNode, feedback:ReactNode,
   create:boolean, setCreate:(value:boolean)=>void, home:()=>void, phase:string, text:string, onText:(text:string)=>void, onSubmit:()=>void, busy:boolean, error:string,
   theme:"light"|"dark", onTheme:()=>void, tools:ReactNode, onDelete:()=>void, onCancel:()=>void,
   live:boolean, refresh:()=>void, languages:string[], onSample:(text:string)=>void,
@@ -149,9 +149,11 @@ export function Landing(p:Props) {
                 <span>{p.account.remaining.toLocaleString()} {p.account.signedIn?"account":"guest"} {p.account.remaining===1?"word":"words"} left</span>}
               {!authPaused && p.account.remaining===0 && !p.account.signedIn && <span>Log in for a separate allowance.</span>}
             </div>}
-            <div className="meta"><span>{hosted ? "Browser-only preview. Sign-in and audio generation are unavailable." : generating ? (p.live?"Drafting sends this brief to Sarvam.":"AI writing unavailable. Try again later.") :
-              !create && (p.live ? "Generating sends script and direction to Sarvam for AI processing." :
-                "Audio generation unavailable. You can still edit in the studio.")}</span>
+            <div className="meta"><span role="status">{hosted ? "Browser-only preview. Sign-in and audio generation are unavailable." :
+              !p.live ? p.availability==="checking" ? "Checking audio availability…" :
+                <>{p.availability} <button className="retry-audio" type="button" onClick={p.refresh}>Check again</button></> :
+              generating ? "Drafting sends this brief to Sarvam." :
+              !create && "Generating sends script and direction to Sarvam for AI processing."}</span>
               <span role={count>max?"alert":undefined}>{count.toLocaleString()} / {max.toLocaleString()}</span></div>
           </div>
           {pending && <div className="waiting"><Progress label={writing?"Drafting with Sarvam…" : p.phase || "Finding speakers and narration…"}/></div>}

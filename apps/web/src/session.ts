@@ -54,6 +54,7 @@ async function start() {
       method:"POST", credentials, redirect:"error", cache:"no-store", signal,
       headers:publicStudio ? {"Idempotency-Key":randomId()} : undefined
     })
+    if (response.status===429) throw Error("Studio session limit reached. Close unused Samvaad tabs and try again.")
     if (!response.ok) throw Error("Could not start a session. Try again shortly.")
     const data = await response.json()
     if (typeof data.token !== "string" || !data.token) throw Error("Invalid session response.")
@@ -62,10 +63,21 @@ async function start() {
   })
 }
 
+// Account and session setup have their own deadlines. Do not charge this time
+// against the first status or catalog request on a slow connection.
+function sessionKey() {
+  return pending ??= start().catch(error=>{ pending = undefined; throw error })
+}
+
+export async function ensureSession() {
+  if (discarded) throw Error("Session closed. Reload to start again.")
+  await sessionKey()
+}
+
 export async function apiFetch(path:string, options:RequestInit = {}) {
   if (!path.startsWith("/api/") || discarded) throw Error("Session closed. Reload to start again.")
   checkAbort(options.signal)
-  const key = await (pending ??= start().catch(error=>{ pending = undefined; throw error }))
+  const key = await sessionKey()
   checkAbort(options.signal)
   if (discarded) throw Error("Session closed.")
   const headers = new Headers(options.headers)

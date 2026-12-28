@@ -36,6 +36,7 @@ def check_actions(page, dialog, width):
 def check(page, width):
     signed = False
     sent = []
+    status_checks = []
 
     def respond(route):
         nonlocal signed
@@ -63,6 +64,11 @@ def check(page, width):
                 return route.fulfill(json=dict(signedIn=True, email="reader@example.invalid", unlimited=True, remaining=0, limit=0, accountLimit=3000))
             return route.fulfill(json=dict(signedIn=signed, **({"email":"reader@example.invalid"} if signed else {}), remaining=3000 if signed else 500,
                                            limit=3000 if signed else 500, accountLimit=3000))
+        if path == "/api/status":
+            status_checks.append(path)
+            if len(status_checks) == 1:
+                return route.fulfill(status=503, json={})
+            return route.fulfill(json={"sarvam": len(status_checks) > 2})
         if path == "/api/analyze":
             progress = page.get_by_role("progressbar")
             expect(progress).to_be_visible()
@@ -70,8 +76,7 @@ def check(page, width):
             return route.fulfill(status=402, headers={"X-Samvaad-Quota": "exceeded"},
                                  json={"detail":"Sign in for more words."})
         return route.fulfill(json={"/api/session":{"token":"fixture"}, "/api/projects":[],
-                                  "/api/catalog":dict(voices=[], languages=["en-IN"], sounds=[], emotions=[]),
-                                  "/api/status":{"sarvam": True}}.get(path, {}))
+                                  "/api/catalog":dict(voices=[], languages=["en-IN"], sounds=[], emotions=[])}.get(path, {}))
 
     if width < 600:
         page.add_init_script("delete Object.hasOwn; delete Crypto.prototype.randomUUID")
@@ -83,6 +88,19 @@ def check(page, width):
     expect(page.get_by_text("You’re signed out", exact=True)).to_be_visible()
     page.goto(ORIGIN)
     expect(page.get_by_text("500 guest words left")).to_be_visible()
+    script = page.locator("textarea").first
+    script.fill("Keep my draft")
+    generate = page.get_by_role("button", name="Generate audio").first
+    retry = page.get_by_role("button", name="Check again")
+    expect(page.locator(".meta").first).to_contain_text("Couldn’t check audio availability")
+    expect(generate).to_be_disabled()
+    retry.click()
+    expect(page.locator(".meta").first).to_contain_text("temporarily unavailable")
+    expect(generate).to_be_disabled()
+    retry.click()
+    expect(generate).to_be_enabled()
+    expect(script).to_have_value("Keep my draft")
+    script.fill("")
     if width < 600:
         page.locator(".theme-toggle").click()
     page.get_by_role("button", name="Try a sample").click()

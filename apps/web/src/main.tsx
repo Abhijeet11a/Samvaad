@@ -17,7 +17,7 @@ import "./style.css"
 import { ScriptTools, type Tool } from "./ScriptTools"
 import { toggleTheme, usePointerWave } from "./landingMotion"
 import { Landing } from "./Landing"
-import { apiFetch, discardSession, markDirty, publicStudio, authPaused, readAccount } from "./session"
+import { apiFetch, ensureSession, discardSession, markDirty, publicStudio, authPaused, readAccount } from "./session"
 import { AccountPage, useAccount } from "./Account"
 
 const lockedPreview = !!import.meta.env.VITE_HOSTED_LOCKED && !publicStudio
@@ -83,6 +83,10 @@ function Studio() {
     void refresh()
   }
   const [status,setStatus] = useState<Status>()
+  const [availability,setAvailability] = useState("checking")
+  const statusCheck = useRef(0)
+  const catalogStarted = useRef(false)
+  const studioRoute = ["/","/sample","/studio","/result"].includes(path)
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState("")
   const editor = useRef<HTMLTextAreaElement>(null)
@@ -144,10 +148,13 @@ function Studio() {
     const screen = matchMedia("(max-width: 1090px)")
     const adapt = ()=>{ setCompact(screen.matches); setDrawer(undefined) }
     screen.addEventListener("change",adapt)
-    void refresh()
-    void list()
     return ()=>{ active.current?.abort();screen.removeEventListener("change",adapt) }
   },[])
+
+  useEffect(()=>{
+    if (studioRoute) void refresh()
+    else void member.reload()
+  },[studioRoute])
 
   async function list() {
     if (lockedPreview) return
@@ -158,15 +165,32 @@ function Studio() {
 
   async function refresh() {
     if (lockedPreview) return
+    const check = ++statusCheck.current
+    setAvailability("checking")
     void member.reload()
     try {
-      await timed(6000, undefined, async signal=>{
+      await ensureSession()
+      if (check!==statusCheck.current) return
+      if (!catalogStarted.current) {
+        catalogStarted.current = true
+        void list()
+      }
+      const data = await timed(10000, undefined, async signal=>{
         const response = await apiFetch("/api/status",{signal})
         if (!response.ok) throw Error()
-        const data:Status = await response.json()
-        setStatus(data)
+        const result = await response.json()
+        if (typeof result?.sarvam!=="boolean") throw Error()
+        return result as Status
       })
-    } catch { setStatus(undefined) }
+      if (check!==statusCheck.current) return
+      setStatus(data)
+      setAvailability(data.sarvam ? "" : "Audio generation is temporarily unavailable. You can still edit your script.")
+    } catch (e) {
+      if (check!==statusCheck.current) return
+      setStatus(undefined)
+      setAvailability(e instanceof Error && /^(Studio session limit reached|Session expired|Session closed)/.test(e.message)
+        ? e.message : "Couldn’t check audio availability. Your script is unchanged.")
+    }
   }
 
   function present(value:Project,route="/studio") {
@@ -338,7 +362,7 @@ function Studio() {
   </>
   const saveButton = dirty && <button className="primary press" disabled={locked || !title.trim()} onClick={()=>save()}>{saving ? "Saving…" : "Save changes"}</button>
   const close = ()=>setDrawer(undefined)
-  const guidePage = !["/","/sample","/result","/studio"].includes(path)
+  const guidePage = !studioRoute
   const auth = authRoute(path)
   return <>
     {member.modal}
@@ -363,7 +387,7 @@ function Studio() {
       <button onClick={()=>void home()}>Back to composer</button>
     </section></main>
     : !project || path!=="/studio" ? <div hidden={guidePage} style={guidePage?{display:"none"}:{display:"contents"}}><Landing create={create} setCreate={setCreate} home={home} text={text} onText={value=>{setText(value);setError("")}}
-      lockedPreview={lockedPreview} account={member.account} accountButton={member.button} feedback={member.feedback}
+      lockedPreview={lockedPreview} availability={availability} account={member.account} accountButton={member.button} feedback={member.feedback}
       phase={phase} onSubmit={()=>analyze(true)} onEdit={()=>analyze()} busy={busy || saving} error={error} theme={theme} onTheme={()=>setLight(value=>!value)}
       tools={tools} onDelete={removeSession} onCancel={()=>active.current?.abort()} live={live} refresh={refresh}
       format={format} onFormat={setFormat} navigate={navigate}
