@@ -77,3 +77,21 @@
 }
 
 .meta .retry-audio { display:inline-flex; padding:6px 4px; min-height:36px; color:var(--text); font:inherit; font-weight:750; text-decoration:underline; text-underline-offset:3px }
+
+.below>div { flex-wrap:wrap }
+.below .watch-demo { color:var(--amber) }
+.watch-demo svg,.columns button svg { width:15px; height:15px }
+body:has(.demo-player[open]) { overflow:hidden }
+.demo-player {
+  width:min(1000px,94vw,calc((100dvh - 94px) * 16 / 9));
+  max-width:none; max-height:96dvh; margin:auto; padding:0;
+  background:var(--panel); color:var(--text); border:1px solid var(--rim);
+  border-radius:18px; box-shadow:0 24px 90px #0007; overflow:hidden;
+}
+.demo-player::backdrop { background:#080a0ed9; backdrop-filter:blur(6px) }
+.demo-heading { display:flex; align-items:center; gap:10px; padding:10px 12px 10px 20px }
+.demo-heading>svg { color:var(--amber) }
+.demo-heading h2 { margin:0; font:700 16px/1.25 "Manrope Variable",sans-serif; letter-spacing:normal; text-transform:none }
+.demo-heading span { color:var(--quiet); font-size:13px }
+.demo-heading button { margin-left:auto; width:44px; height:44px; border-radius:50% }
+.demo-player video { display:block; width:100%; aspect-ratio:16/9; background:#000; object-fit:contain }

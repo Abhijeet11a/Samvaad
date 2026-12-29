@@ -1,7 +1,7 @@
 import { timed } from "./deadline.ts"
 import { Progress } from "./Progress"
 import {useEffect, useRef, useState, type ReactNode} from "react"
-import {ArrowRight, ArrowUpRight, AudioLines, BookOpen, FileText, Languages, Moon, Sparkles, Sun, X} from "lucide-react"
+import {ArrowRight, ArrowUpRight, AudioLines, BookOpen, FileText, Languages, Moon, Play, Sparkles, Sun, X} from "lucide-react"
 import {publicStudio, authPaused, apiFetch, markDirty, type Account} from "./session"
 import { Select } from "./Select"
 import { pagePaths } from "./InfoPage"
@@ -54,6 +54,12 @@ export function Landing(p:Props) {
   const [problem,setProblem] = useState("")
   const [draft,setDraft] = useState<string>()
   const root = useRef<HTMLDivElement>(null)
+  const demo = useRef<HTMLDialogElement>(null)
+  const [showFilm, setShowFilm] = useState(false)
+  function openDemo() {
+    setShowFilm(true)
+    demo.current?.showModal()
+  }
   const dialog = useRef<HTMLDialogElement>(null)
   const request = useRef<AbortController|null>(null)
   useLandingMotion(root,create,info)
@@ -172,18 +178,37 @@ export function Landing(p:Props) {
           {new URLSearchParams(location.search).get("signIn")==="failed" && !p.account?.signedIn &&
             <p role="alert">Sign-in didn’t finish. Return to your original tab to try again.</p>}
           {(problem || p.error) && <p role="alert">{problem || p.error}</p>}
-          <div>{!create && <button disabled={pending} onClick={()=>replace(sample)}><BookOpen/>Try a sample</button>}{!hosted && !create && !!p.text.trim() && <button disabled={pending} onClick={p.onEdit}>Edit in studio</button>}</div>
+          <div>{!create && <button disabled={pending} onClick={()=>replace(sample)}><BookOpen/>Try a sample</button>}
+            <button className="watch-demo" onClick={openDemo}><Play/>Watch Demo</button>
+            {!hosted && !create && !!p.text.trim() && <button disabled={pending} onClick={p.onEdit}>Edit in studio</button>}</div>
         </div>
       </div>
     </div>
     <div className="foot" role="contentinfo">
       <div className="columns"><div><Wordmark home={p.home}/><p>Every character deserves a voice.</p></div>
         {Object.entries(columns).map(([title,items])=><div key={title}><h2>{title}</h2>
-          {items.map(name=>name==="Live demo"?<a key={name} href="https://x.com/OneAutumnMaple/status/2137064732481962470" target="_blank" rel="noreferrer">{name}<ArrowUpRight/></a>:
+          {items.map(name=>name==="Live demo"?<button key={name} onClick={openDemo}>{name}<Play/></button>:
             name==="Contact" || name==="GitHub"?<a key={name} href={repo+(name==="Contact"?"/issues":"")} target="_blank" rel="noreferrer">{name}<ArrowUpRight/></a>:link(name))}</div>)}
       </div>
       <p>© 2026 Samvaad · Made in India · Powered by Sarvam AI · <a href="/releases" onClick={e=>{e.preventDefault();p.navigate("/releases")}}>{version}</a></p>
     </div>
+    <dialog ref={demo} className="demo-player" aria-labelledby="demo-title"
+      onClose={event=>{
+        event.currentTarget.querySelector("video")?.pause()
+        setShowFilm(false)
+      }}
+      onClick={event=>{if (event.target===event.currentTarget) demo.current?.close()}}>
+      <div className="demo-heading">
+        <AudioLines aria-hidden="true"/>
+        <h2 id="demo-title">Samvaad demo</h2>
+        <span>0:56</span>
+        <button aria-label="Close demo" onClick={()=>demo.current?.close()}><X/></button>
+      </div>
+      {showFilm && <video aria-label="Samvaad demo video" controls playsInline preload="metadata"
+        poster="/assets/samvaad-demo.jpg" src="/assets/samvaad-demo.mp4">
+        <track kind="captions" src="/assets/samvaad-demo.vtt" srcLang="en" label="English &amp; Hindi"/>
+      </video>}
+    </dialog>
     <dialog className="info" ref={dialog} aria-labelledby="info-title" onClose={()=>setInfo("")}>
       <button aria-label="Close" onClick={()=>dialog.current?.close()}><X/></button>
       <h2 id="info-title">{info}</h2>

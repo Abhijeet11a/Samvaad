@@ -9,6 +9,9 @@
 !apps/web/tsconfig.json
 !apps/web/vite.config.ts
 !apps/web/public/mark.svg
+!apps/web/public/assets/samvaad-demo.mp4
+!apps/web/public/assets/samvaad-demo.jpg
+!apps/web/public/assets/samvaad-demo.vtt
 !apps/web/src/*.ts
 !apps/web/src/*.tsx
 !apps/web/src/*.css
