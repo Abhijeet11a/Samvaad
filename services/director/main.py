@@ -118,6 +118,7 @@ async def direct(blocks: list[Block], token: str, context: str = "") -> list[Blo
             "json_schema": {"name": "performance", "strict": True, "schema": schema},
         },
     }
+    length_stop = False
     try:
         async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
             response = await client.post(
@@ -131,8 +132,7 @@ async def direct(blocks: list[Block], token: str, context: str = "") -> list[Blo
             raise HTTPException(402, exhausted())
         response.raise_for_status()
         choice = response.json()["choices"][0]
-        if choice.get("finish_reason") == "length":
-            raise HTTPException(502, "AI direction returned an incomplete response.")
+        length_stop = choice.get("finish_reason") == "length"
         reply = choice["message"]["content"]
         if not isinstance(reply, str):
             raise ValueError("Expected JSON string")
@@ -143,12 +143,17 @@ async def direct(blocks: list[Block], token: str, context: str = "") -> list[Blo
         labels = Plan.model_validate_json(reply).labels
         if [item.index for item in labels] != list(range(len(blocks))):
             raise ValueError("Mismatched annotation indices")
+        # At the token boundary require every requested field, even those with defaults.
+        if length_stop and any(label.model_fields_set != Label.model_fields.keys() for label in labels):
+            raise ValueError("Incomplete label")
     except httpx.TimeoutException:
         raise HTTPException(504, "Analysis timed out.") from None
     except httpx.HTTPStatusError as exc:
         logging.getLogger(__name__).warning("Direction upstream HTTP %d", exc.response.status_code)
         raise HTTPException(502, "AI direction service rejected the request.") from None
     except (httpx.HTTPError, KeyError, ValueError, IndexError, TypeError) as exc:
+        if length_stop:
+            raise HTTPException(502, "AI direction returned an incomplete response.") from None
         logging.getLogger(__name__).warning("Direction response error: %s", type(exc).__name__)
         raise HTTPException(502, "Could not validate the analysis response.") from None
 

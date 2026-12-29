@@ -5,7 +5,7 @@ import {ArrowRight, ArrowUpRight, AudioLines, BookOpen, FileText, Languages, Moo
 import {publicStudio, authPaused, apiFetch, markDirty, type Account} from "./session"
 import { Select } from "./Select"
 import { pagePaths } from "./InfoPage"
-import {limit} from "./script"
+import {excessWords, limit} from "./script"
 import {version} from "./version"
 import {toggleTheme, useLandingMotion} from "./landingMotion"
 import "./landing.css"
@@ -70,6 +70,7 @@ export function Landing(p:Props) {
   const value = create ? draft ?? form.idea : p.text
   const max = create && draft===undefined ? 2000 : limit
   const count = Array.from(value).length
+  const over = create ? 0 : excessWords(value, p.account)
   const generating = create && draft===undefined
   function replace(text:string) {
     if (p.text && !confirm("Replace the current script? Your edits will be lost.")) return
@@ -153,6 +154,7 @@ export function Landing(p:Props) {
             {p.account && <div className="word-balance">
               {p.account.unlimited ? <span>Unlimited account words</span> :
                 <span>{p.account.remaining.toLocaleString()} {p.account.signedIn?"account":"guest"} {p.account.remaining===1?"word":"words"} left</span>}
+              {over>0 && <span role="status">Script estimate exceeds your balance by {over} {over===1?"word":"words"}. Shorten the script to generate audio.</span>}
               {!authPaused && p.account.remaining===0 && !p.account.signedIn && <span>Log in for a separate allowance.</span>}
             </div>}
             <div className="meta"><span role="status">{hosted ? "Browser-only preview. Sign-in and audio generation are unavailable." :
@@ -170,7 +172,7 @@ export function Landing(p:Props) {
                 aria-pressed={p.format===f} onClick={()=>p.onFormat(f)}>{f.toUpperCase()}</button>)}
             </div>}
             {pending?<button className="outline" onClick={()=>writing?request.current?.abort():p.onCancel()}>Cancel</button>:
-              <button className="press" disabled={!value.trim() || count>max || ((generating || !create) && !p.live)} onClick={action}>
+              <button className="press" disabled={over>0 || !value.trim() || count>max || ((generating || !create) && !p.live)} onClick={action}>
                 {generating?"Draft script":create?"Use this draft":"Generate audio"} <ArrowRight/></button>}
           </div>
         </div>

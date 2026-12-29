@@ -199,3 +199,32 @@ def test_label_boundaries(source, speaker, spoken):
     block, = split_script(source)
     assert block.speaker == speaker
     assert speech(block.text, block.speaker)[0] == spoken
+
+
+@pytest.mark.parametrize("case", ["complete", "missing", "truncated", "wrong-index"])
+def test_length_stop_requires_entire_strict_plan(provider, monkeypatch, case):
+    label = dict(index=0, kind="dialogue", speaker="Mira", voice_type=None,
+                 hindi_hi=[], hindi_phrases=[], language_hint="en-IN", direction="neutral: calm")
+    if case == "missing":
+        del label["voice_type"]
+    if case == "wrong-index":
+        label["index"] = 1
+    content = json.dumps({"labels": [label]})
+    if case == "truncated":
+        content = content[:-1]
+
+    async def respond(self, request, **kwargs):
+        provider.append(request)
+        return httpx.Response(200, request=request, json={"choices": [
+            {"message": {"content": content}, "finish_reason": "length"}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", respond)
+    text = "Mira: The river is blue."
+    result = analyze_live(text)
+    assert len(provider) == 1
+    if case == "complete":
+        assert result.status_code == 200
+        assert result.json()["blocks"][0]["text"] == text
+    else:
+        assert result.status_code == 502
+        assert "incomplete" in result.json()["detail"]

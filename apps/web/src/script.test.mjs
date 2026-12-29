@@ -205,3 +205,16 @@ test("email login confirmation cannot reuse a guest request started before sign-
   assert.equal((await guest).signedIn,false)
   assert.equal((await confirmed).signedIn,true)
 })
+
+test("remaining allowance and result count", async () => {
+  const {excessWords, lineCount} = await import("./script.ts")
+  for (const n of [499,500,501]) assert.equal(excessWords("go ".repeat(n), {remaining:500}), n===501 ? 1 : 0)
+  assert.equal(excessWords("go ".repeat(3001), {remaining:3000}), 1)
+  assert.equal(excessWords("go ".repeat(3001), {remaining:0, unlimited:true}), 0)
+  assert.equal(excessWords("one two three", {remaining:2}), 1)
+  assert.equal(excessWords("...", {remaining:0}), 1)
+  assert.equal(excessWords("don't चलो यहाँ 你好", {remaining:1}), 4)
+  assert.equal(excessWords("hello", null), 0)
+  assert.equal(lineCount(1), "1 line")
+  assert.equal(lineCount(2), "2 lines")
+})

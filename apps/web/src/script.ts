@@ -1,7 +1,30 @@
 import { randomId } from "./randomId.ts"
 import { timed } from "./deadline.ts"
-import { apiFetch } from "./session.ts"
+import { apiFetch, type Account } from "./session.ts"
 export const limit = 10000
+
+export const lineCount = (n:number) => n + (n===1 ? " line" : " lines")
+
+// Estimate from the script using services/quota.py word boundaries.
+// The server charges the actual spoken text after direction.
+export function excessWords(text:string, account?:Pick<Account,"remaining"|"unlimited"> | null) {
+  if (!account || account.unlimited || !text.trim()) return 0
+  const chars = Array.from(text.normalize("NFKC"))
+  let words = 0, inside = false
+  const alnum = /[\p{L}\p{N}]/u
+  for (const [i, c] of chars.entries()) {
+    if (/[\u3400-\u9fff\u{20000}-\u{323af}]/u.test(c)) {
+      words++
+      inside = false
+    } else if (alnum.test(c)) {
+      if (!inside) words++
+      inside = true
+    } else if (/[\p{M}\u200c\u200d]/u.test(c)) continue
+    else if (!(/['\u2019]/u.test(c) && alnum.test(chars[i+1] ?? ""))) inside = false
+  }
+  return Math.max(0, Math.max(1, words) - account.remaining)
+}
+
 export type Mode = "local" | "sarvam"
 export type Block = {
   speaker: string | null

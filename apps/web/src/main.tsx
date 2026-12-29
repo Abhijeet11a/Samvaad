@@ -7,7 +7,7 @@ import { Progress } from "./Progress"
 import { leaveComposer, useLineMotion, useReveal, useWorkspaceMotion } from "./motion"
 import { useProduction } from "./playback"
 import { AddCharacter, Controls } from "./controls"
-import { api, limit, speechRange, verifyAnalysis, voiceLabel, type Catalog, type Mode, type Project } from "./script"
+import { api, limit, lineCount, speechRange, verifyAnalysis, voiceLabel, type Catalog, type Mode, type Project } from "./script"
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 import { Check, CircleAlert, FilePlus2, FileUp, Mic, Moon, PanelRightClose, Pencil, ScanText, SlidersHorizontal, Sun, Trash2, UsersRound, X } from "lucide-react"
@@ -371,7 +371,7 @@ function Studio() {
     </AuthShell> : auth ? <AuthPage key={path} reason={member.reason} route={auth} navigate={navigate} account={member.account} reload={member.reload}
       light={light} onTheme={()=>setLight(value=>!value)}/> : guidePage && <InfoPage path={path} navigate={next=>next==="/" ? void home() : navigate(next)} onDelete={removeSession}/>}
     {project && path==="/result" ? <main className="result-page"><section className="result-card">
-      <small><a className="home-link" href="/" onClick={e=>{e.preventDefault();void home()}}>Samvaad</a> · {project.lines.length} lines</small>
+      <small><a className="home-link" href="/" onClick={e=>{e.preventDefault();void home()}}>Samvaad</a> · {lineCount(project.lines.length)}</small>
       <h1>Your story</h1>
       {notice && <p role="status">{notice}</p>}
       {!production.mixer.complete && <>
@@ -407,7 +407,7 @@ function Studio() {
       <main ref={studioRef} className={collapsed ? "collapsed" : ""}>
         <section className="canvas" aria-label="Script">
           <div className="heading">
-              <div><span className="eyebrow">Script · {project.lines.length} {project.lines.length===1?"line":"lines"}</span>
+              <div><span className="eyebrow">Script · {lineCount(project.lines.length)}</span>
               <h1><input autoComplete="off" aria-label="Project title" value={title} maxLength={80} disabled={locked || editing} onChange={e=>{setTitle(e.target.value);setDirty(true)}}/></h1></div>
             {!editing && <div className="script-nav">
               {compact && <button className="outline" onClick={()=>setDrawer("cast")}><UsersRound/>Cast</button>}
