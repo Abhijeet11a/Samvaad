@@ -6,9 +6,9 @@ A narrator might need a quieter reading, while two characters need distinct voic
 
 ## A first session for reviewers
 
-[Open Samvaad](https://samvaad-a87k.onrender.com) · [Watch the demo](https://x.com/OneAutumnMaple/status/2137064732481962470) · [Run locally](#quickstart)
+[Open Samvaad](https://samvaad-a87k.onrender.com) · [Watch the demo](https://samvaad-a87k.onrender.com/assets/samvaad-demo.mp4) · [Run locally](#quickstart)
 
-The free hosted service can take about a minute to wake after inactivity. If the first page returns 502, wait a minute and reload once. If it persists, use the demo or local setup.
+The free hosted service can take about a minute to wake after inactivity. If the first page returns 502, wait a minute and reload once. If it persists, use the local setup. Choose **Watch Demo** on the landing page to play the film in the studio.
 
 Choose **Try a sample** or paste these four lines under **Use an existing script**.
 
@@ -111,7 +111,7 @@ AI actions send the relevant text, documents or audio to Sarvam. Its retention t
 
 ## Quickstart
 
-Requirements are Python 3.11, Node.js 24 and pnpm 11.25.0. From the repository root, create a Python virtual environment, install `requirements.txt`, run `pnpm --dir apps/web install --frozen-lockfile`, then start `studio.py` with the virtual environment's Python. Open `http://127.0.0.1:5173` to try local script analysis. Live Sarvam features require your own authorized access and server-side environment configuration.
+Install Python 3.11, Node.js 24 and pnpm 11.25.0. Make sure **5173 and 8000–8003** are free. Run these commands from the repository root.
 
 ```sh
 python -m venv .venv
@@ -123,7 +123,37 @@ pnpm --dir apps/web install --frozen-lockfile
 python studio.py
 ```
 
-Keep configuration private. Review the example environment settings before enabling provider calls. If a feature is unavailable, check local analysis first, then the provider configuration and your remaining allowance. Repeated generation can consume additional usage.
+Open **[http://127.0.0.1:5173](http://127.0.0.1:5173)**. Use this exact address because the gateway checks the browser origin. The single launcher starts the frontend and four local services. Leave the terminal open and press Ctrl+C to stop them.
+
+No login or API key is needed to watch the demo or try local analysis. Paste the example above and choose **Edit in studio** to inspect the cast and lines.
+
+### Enable Sarvam features locally
+
+AI drafting and direction, voice generation, PDF extraction, dictation, translation and take verification require your own authorized Sarvam access. Stop the launcher first. If you do not have a root `.env`, copy the template once.
+
+```powershell
+# Windows PowerShell
+Copy-Item .env.example .env
+```
+
+```sh
+# macOS or Linux
+cp .env.example .env
+```
+
+Edit these entries in `.env`. Replace both placeholders with values authorized for your account.
+
+```dotenv
+SARVAM_API_KEY=<your-own-api-key>
+SARVAM_TTS_MODEL=<your-authorized-compatible-tts-model>
+SAMVAAD_LIVE_REQUESTS=10
+```
+
+The default `0` disables provider calls. Choose a lifetime limit of **1–150 requests** against the local request ledger. A single action can use several requests. Increasing the limit does not reset previous attempts.
+
+Alternatively, `SAMVAAD_LIVE_REQUESTS=prepaid` removes the local ceiling and stops on a provider payment-required response. Use this only with prepaid-only billing confirmed on your account. Provider usage can cost money.
+
+Restart with `python studio.py`. Keep `.env` private and never put credentials in frontend code. Google and email sign-in, account quotas and WAV dubbing are hosted-only features. The local launcher does not require a hosted database.
 
 ### Verification
 
