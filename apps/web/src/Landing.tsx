@@ -203,12 +203,12 @@ export function Landing(p:Props) {
       <div className="demo-heading">
         <AudioLines aria-hidden="true"/>
         <h2 id="demo-title">Samvaad demo</h2>
-        <span>0:56</span>
+        <span>1:50</span>
         <button aria-label="Close demo" onClick={()=>demo.current?.close()}><X/></button>
       </div>
       {showFilm && <video aria-label="Samvaad demo video" controls playsInline preload="metadata"
         poster="/assets/samvaad-demo.jpg" src="/assets/samvaad-demo.mp4">
-        <track kind="captions" src="/assets/samvaad-demo.vtt" srcLang="en" label="English &amp; Hindi"/>
+        <track kind="captions" src="/assets/samvaad-demo.vtt" srcLang="en" label="English, Hindi &amp; Tamil (translated)"/>
       </video>}
     </dialog>
     <dialog className="info" ref={dialog} aria-labelledby="info-title" onClose={()=>setInfo("")}>
